@@ -1,0 +1,16 @@
+# Videos and generated output (large; keep out of git)
+examples/
+test_output/
+processed/
+*.mp4
+*.mov
+*.m4a
+*.wav
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
