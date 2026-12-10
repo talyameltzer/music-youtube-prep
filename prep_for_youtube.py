@@ -10,7 +10,8 @@ Automates the DaVinci Resolve / Fairlight routine:
      than 6.5 dB.
   4. Closing applause: turn it down if its claps would peak over the ceiling, and fade
      it out if it is loud compared with the music. Quiet applause is left alone.
-  5. Write an MP4 (video copied untouched) and report the before/after numbers.
+  5. Write an MP4 (video copied untouched) and report the before/after numbers
+     (report.html to browse, plus CSV files).
 
 Usage:
   python prep_for_youtube.py VIDEO_OR_FOLDER [...] [-o OUTPUT_DIR] [options]
@@ -30,6 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from checkpoints import Checkpoint, find_checkpoints
+import make_report
 
 SR_ENV = 8000          # sample rate used for the envelope analysis
 BLOCK_S = 0.05         # envelope block length (seconds)
@@ -153,6 +155,7 @@ class Settings:
 @dataclass
 class Result:
     file: str
+    source: str = ""            # path of the original video
     before_I: float = 0.0
     before_TP_all: float = 0.0
     before_TP_music: float = 0.0
@@ -180,7 +183,7 @@ def compressor(threshold: float, ratio: float, st: Settings) -> str:
 
 
 def process(src: Path, out_dir: Path, st: Settings, dry_run: bool = False) -> Result:
-    res = Result(file=src.name)
+    res = Result(file=src.name, source=str(src.resolve()))
     dur = duration_of(src)
     whole = measure(src)
     res.before_I, res.before_TP_all = whole["I"], whole["TP"]
@@ -398,7 +401,8 @@ def write_reports(results: list[Result], st: Settings, out_dir: Path):
         for r in results:
             for c in r.checkpoints:
                 w.writerow([r.file, c.clock, round(c.time, 1), c.kind, c.detail])
-    print(f"\nReport:      {rep}\nGrid:        {grid}\nCheckpoints: {cp}")
+    page = make_report.build(out_dir, target=st.target, floor=st.floor)
+    print(f"\nReport page: {page}\nReport:      {rep}\nGrid:        {grid}\nCheckpoints: {cp}")
 
 if __name__ == "__main__":
     main()

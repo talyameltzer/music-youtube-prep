@@ -8,7 +8,7 @@ Automates the DaVinci Resolve audio routine for the chamber music videos:
 4. **Closing applause:**
    - Turn it down if the claps would peak over +1.0.
    - Fade it out if it's loud compared with the music. Quiet applause is left alone.
-5. **Write** an MP4 and a `report.csv`. The video picture is copied untouched, so there's no quality loss.
+5. **Write** an MP4, a `report.html` page and CSV reports. The video picture is copied untouched, so there's no quality loss.
 
 These rules were worked out from 15 videos processed by hand in Resolve. On those videos the tool's loudness lands within about 0.3 dB of the hand-made versions.
 
@@ -25,7 +25,22 @@ brew install ffmpeg
 .venv/bin/python prep_for_youtube.py ~/Downloads/concert -o ~/Desktop/for_youtube
 ```
 
-### The reports
+### The report page
+
+Open `report.html` in the output folder (double-click it; Safari plays every video, including HEVC originals). It has:
+- an overview table of all videos, with links to each one's section
+- for each video: a player with an **Original / Processed** switch that keeps your place, so you can compare the same spot
+- **Moments to check**, highlighted: click a time to play from just before it
+- loudness and peaks before and after, on small scales that show the goal and the limit
+- what was done (boost, compressor, applause, fade), and the compression grid as a heatmap with numbers (collapsed by default)
+
+The page links to the videos by relative path, so keep it in the output folder. To rebuild it from the CSV files without reprocessing:
+
+```
+.venv/bin/python make_report.py ~/Desktop/for_youtube
+```
+
+### The CSV reports
 
 `report.csv` has one row per video:
 - loudness and true peak before processing, for the music alone and for the whole file
