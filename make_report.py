@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-# Diverging palette (blue = within the ceiling, red = over it), as in plot_grid.py.
+# Diverging palette for the heatmap: blue = within the ceiling, red = over it.
 STOPS = ["#1757ac", "#84b9f3", "#efefef", "#f4a3a3", "#c62a2b"]
 
 LOUD_RANGE = (-32.0, -8.0)    # LUFS axis of the loudness gauge
@@ -63,7 +63,10 @@ def with_clock(text: str) -> str:
 
 
 def href(target: Path, base: Path) -> str:
-    rel = os.path.relpath(target.resolve(), base.resolve())
+    try:
+        rel = os.path.relpath(target.resolve(), base.resolve())
+    except ValueError:                       # Windows: different drives (C: and D:)
+        return target.resolve().as_uri().replace("#", "%23")
     return "/".join(quote(p) for p in Path(rel).parts)   # '#' in names must be escaped
 
 
@@ -92,18 +95,18 @@ def pos(x: float, rng) -> float:
 # ---------------------------------------------------------------- loading
 
 def load(out_dir: Path, sources: Path | None):
-    with open(out_dir / "report.csv", newline="") as fh:
+    with open(out_dir / "report.csv", newline="", encoding="utf-8") as fh:
         videos = list(csv.DictReader(fh))
     grid = defaultdict(list)
     gpath = out_dir / "compression_grid.csv"
     if gpath.exists():
-        with open(gpath, newline="") as fh:
+        with open(gpath, newline="", encoding="utf-8") as fh:
             for row in csv.DictReader(fh):
                 grid[row["file"]].append(row)
     moments = defaultdict(list)
     cpath = out_dir / "checkpoints.csv"
     if cpath.exists():
-        with open(cpath, newline="") as fh:
+        with open(cpath, newline="", encoding="utf-8") as fh:
             for row in csv.DictReader(fh):
                 moments[row["file"]].append(row)
     for v in videos:
@@ -331,7 +334,7 @@ def build(out_dir: Path, sources: Path | None = None, target=-14.0, floor=-17.0)
     page = TEMPLATE.format(
         title=esc(f"YouTube prep - {out_dir.resolve().name}"),
         folder=esc(out_dir.resolve().name),
-        when=datetime.now().strftime("%-d %b %Y, %H:%M"),
+        when=f"{datetime.now().day} {datetime.now():%b %Y, %H:%M}",
         n=len(videos),
         target=plain(target), floor=plain(floor), ceiling=signed(ceiling),
         overview="\n".join(overview),

@@ -350,10 +350,6 @@ def main():
         write_reports(results, st, out_dir)
 
 
-def grid_label(t: float, r: float) -> str:
-    return f"TP thr{t:g} r{r:g}"
-
-
 def grid_table(r: Result, st: Settings) -> str:
     """Music true peak for each (threshold, ratio); * = setting used."""
     lines = ["  compression grid - music true peak (dBTP) after boost + compressor; * = used",
@@ -368,23 +364,22 @@ def grid_table(r: Result, st: Settings) -> str:
 
 
 def write_reports(results: list[Result], st: Settings, out_dir: Path):
-    """report.csv: one row per video (grid TPs as columns).
+    """report.csv: one row per video (peaks before, after the boost and after processing; settings used).
     compression_grid.csv: one row per video x (threshold, ratio), with peak and loudness."""
     pairs = [(t, q) for t in st.grid_thresholds for q in st.grid_ratios]
     rep = out_dir / "report.csv"
-    with open(rep, "w", newline="") as fh:
+    with open(rep, "w", newline="", encoding="utf-8") as fh:
         skip = ("grid", "checkpoints")
         base = [k for k in asdict(results[0]) if k not in skip]
-        w = csv.DictWriter(fh, fieldnames=base + ["checkpoints"] + [grid_label(t, q) for t, q in pairs])
+        w = csv.DictWriter(fh, fieldnames=base + ["checkpoints"])
         w.writeheader()
         for r in results:
             d = {k: v for k, v in asdict(r).items() if k not in skip}
             d["notes"] = "; ".join(r.notes)
             d["checkpoints"] = len(r.checkpoints)
-            d.update({grid_label(t, q): r.grid[(t, q)]["TP"] for t, q in pairs})
             w.writerow(d)
     grid = out_dir / "compression_grid.csv"
-    with open(grid, "w", newline="") as fh:
+    with open(grid, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["file", "boost_dB", "boosted_TP_music", "ceiling", "threshold_dB", "ratio",
                     "TP_music_after", "I_music_after", "within_ceiling", "used"])
@@ -395,7 +390,7 @@ def write_reports(results: list[Result], st: Settings, out_dir: Path):
                             "yes" if g["TP"] <= st.ceiling else "no",
                             "yes" if (t, q) == (r.comp_threshold, r.comp_ratio) else ""])
     cp = out_dir / "checkpoints.csv"
-    with open(cp, "w", newline="") as fh:
+    with open(cp, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["file", "time", "seconds", "what", "detail"])
         for r in results:
