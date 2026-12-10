@@ -201,7 +201,7 @@ def metrics(v, target, floor, ceiling):
 def processing(v):
     boost = num(v["boost_dB"], 0)
     ratio, thr = num(v.get("comp_ratio")), num(v.get("comp_threshold"))
-    comp = (f"ratio <b>{ratio:g}</b> at threshold <b>{plain(thr)} dB</b>" if ratio and thr is not None
+    comp = (f"ratio <b>{ratio:g}:1</b> on levels above <b>{plain(thr)} dB</b>" if ratio and thr is not None
             else "off &mdash; peaks were already within the limit")
     applause = with_clock(v.get("applause") or "")
     applause = applause.replace("-", "−") if applause else "&mdash;"
@@ -311,7 +311,7 @@ def build(out_dir: Path, sources: Path | None = None, target=-14.0, floor=-17.0)
         name = Path(v["file"]).stem
         issues = status_of(v, floor, ceiling)
         ratio = num(v.get("comp_ratio"))
-        comp = f"{ratio:g} @ {plain(num(v['comp_threshold']))}" if ratio else "off"
+        comp = f"{ratio:g}:1 above {plain(num(v['comp_threshold']))} dB" if ratio else "off"
         fade = "fade" if (v.get("fade") or "").startswith(tuple("0123456789")) else "no fade"
         nm = len(v["_moments"])
         overview.append(f'''<tr><td><a href="#v{i}">{esc(name)}</a></td>
