@@ -40,6 +40,16 @@ The page links to the videos by relative path, so keep it in the output folder. 
 .venv/bin/python make_report.py ~/Desktop/for_youtube
 ```
 
+### Run details
+
+Each run also saves `run_info.json` in the output folder, so you can always tell how a set of videos was made, or make it again:
+- the method (`rules`) and the exact command, including the input folder and options
+- when it ran, how long it took, and which videos it processed
+- every setting used (target, ceiling, compressor, fade rules, grid)
+- the code version (git commit and branch, and whether there were uncommitted changes) and the Python, numpy and ffmpeg versions
+
+The top of `report.html` shows the method, the command and the code version, with a link to the full file.
+
 ### The CSV reports
 
 `report.csv` has one row per video:
@@ -81,3 +91,35 @@ To process one video with its own settings, give it its own command. For example
 `... prep_for_youtube.py "concert/#4.mp4" --fade 6 --ratio 1.7 -o out`
 
 **Not handled yet:** applause in the middle of a piece. If the report shows a peak "outside the music", check for it.
+
+## Comparing methods (evaluation)
+
+`evaluate.py` compares processing methods on a set of videos. It isn't needed to prepare a concert. Use it to decide how videos should be processed.
+
+```
+.venv/bin/python evaluate.py examples/before -o evaluation
+.venv/bin/python evaluate.py examples/before -o evaluation --methods manual,rules --rerun rules
+```
+
+**Methods** are defined in `methods.json`. Each is one of two kinds:
+- **command:** a program that processes the videos, for example `prep_for_youtube.py`. Its output goes to `evaluation/<method>_output/` and is reused next time. Add `--rerun <method>` to make it again.
+- **folder:** videos processed elsewhere, matched to the originals by file name. The manual Resolve exports come in this way.
+
+Included are `manual` (your Resolve exports), `rules` (this tool) and `boost_only`. `boost_only` is a yardstick: the same boost with nothing else. It shows what the other methods change beyond the boost, and it is never ranked as "best".
+
+**Every method is measured against the original.** First the two are lined up in time and the overall boost is taken out, so the numbers show what the processing did beyond making the music louder. The music is measured up to the closing applause.
+
+| Question | Measures |
+|---|---|
+| Ready for YouTube? | Loudness; true peak of the whole video and of the music |
+| How much of the dynamics was kept? | Change in loudness range (LRA); gain riding and the deepest turn-down, from the gain-over-time curve; change in peak-to-loudness ratio |
+| Any audible damage? | Distortion ratio (short-window SI-SDR, typical and worst 5%; AAC encoding alone allows about 44 dB); largest tone change per band at equal level; samples over full scale |
+| How close to manual? | Only when manual exports exist: loudness and loudness-range difference, and how closely the gain curve follows the manual one |
+
+`evaluation/evaluation.html` shows:
+- a **scorecard**: the median of each measure per method, with the best one marked, and a dot per video (click a dot to open that video)
+- for each video, a **player** that switches between the original and every method at the same moment
+- **moments to check**, each naming the method(s) responsible: heaviest compression, least clean spot, flattened peaks, tone changes, samples over full scale, and where the methods disagree most. Clicking a method plays its version from just before the moment
+- a **gain-over-time chart** for all methods; click it to play from that point
+
+It also writes `metrics.csv` (one row per video and method), `moments.csv`, `evaluation.json` (to rebuild the page with `evaluation_page.py evaluation`) and `run_info.json`.

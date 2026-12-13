@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import csv
 import html
+import json
 import os
 import re
 from collections import defaultdict
@@ -44,10 +45,12 @@ def num(s, default=None):
 
 
 def signed(x: float) -> str:
+    x = 0.0 if round(x, 1) == 0 else x          # no "-0.0"
     return f"{x:+.1f}".replace("-", "−")
 
 
 def plain(x: float) -> str:
+    x = 0.0 if round(x, 1) == 0 else x          # no "-0.0"
     return f"{x:.1f}".replace("-", "−")
 
 
@@ -300,6 +303,28 @@ def player(v, idx, base):
 
 # ---------------------------------------------------------------- page
 
+def run_line(out_dir: Path) -> str:
+    """Method, command and code version of the run, from run_info.json (if present)."""
+    path = out_dir / "run_info.json"
+    if not path.exists():
+        return ""
+    try:
+        info = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    code = info.get("code") or {}
+    ver = ""
+    if code.get("git_commit"):
+        ver = f" &middot; code {esc(code['git_commit'][:7])}"
+        if code.get("git_branch"):
+            ver += f" on {esc(code['git_branch'])}"
+        if code.get("uncommitted_changes"):
+            ver += " (with uncommitted changes)"
+    return (f'<p class="run">Method <b>{esc(info.get("method", "?"))}</b>{ver} &middot; '
+            f'<code>{esc(info.get("command", ""))}</code> &middot; '
+            f'<a href="run_info.json" target="_blank">all run details</a></p>')
+
+
 def build(out_dir: Path, sources: Path | None = None, target=-14.0, floor=-17.0) -> Path:
     videos = load(out_dir, sources)
     ceiling = num(next((r["ceiling"] for v in videos for r in v["_grid"]), None), 1.0)
@@ -332,6 +357,7 @@ def build(out_dir: Path, sources: Path | None = None, target=-14.0, floor=-17.0)
 </section>''')
 
     page = TEMPLATE.format(
+        run=run_line(out_dir),
         title=esc(f"YouTube prep - {out_dir.resolve().name}"),
         folder=esc(out_dir.resolve().name),
         when=f"{datetime.now().day} {datetime.now():%b %Y, %H:%M}",
@@ -356,7 +382,10 @@ CSS = """
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 main{max-width:1180px;margin:0 auto;padding:32px 24px 80px}
 h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:0}h3{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink2);margin:0 0 12px}
-.sub{color:var(--ink2);margin:0 0 24px}
+.sub{color:var(--ink2);margin:0 0 6px}
+.run{color:var(--ink2);font-size:13px;margin:0 0 24px}
+.run code{font-size:12px;background:var(--line);padding:1px 5px;border-radius:4px}
+.sub+.card{margin-top:18px}
 a{color:var(--accent)}
 .card,.video{background:var(--card);border:1px solid var(--line);border-radius:12px}
 .card{padding:8px 0;margin-bottom:32px;overflow-x:auto}
@@ -461,6 +490,7 @@ TEMPLATE = """<!DOCTYPE html>
 <body><main>
 <h1>YouTube prep &mdash; {folder}</h1>
 <p class="sub">{n} videos &middot; made {when} &middot; goal {target} LUFS (not below {floor}) &middot; true-peak limit {ceiling} dBTP</p>
+{run}
 <div class="card"><table class="over">
 <thead><tr><th>Video</th><th>Loudness (LUFS)</th><th>Peak after</th><th>Compression</th><th>Ending</th><th>To check</th><th>Status</th></tr></thead>
 <tbody>{overview}</tbody></table></div>
