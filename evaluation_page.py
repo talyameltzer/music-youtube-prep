@@ -213,6 +213,9 @@ def gain_chart(i, video, methods):
     return (f'<div class="chart-wrap"><h3>Gain over time, relative to the full boost</h3>'
             f'<p class="cap">0 = the full boost, which passages left alone by compression receive. '
             f'Below 0 = turned down there by compression. '
+            f'A method that compresses nearly all the music (a low threshold) has no such untouched passages: '
+            f'its gain keeps rising as the music gets quieter, so its quietest moments can go above 0. '
+            f'Breaks in the lines are near-silences (e.g. pauses between movements), left out for every method. '
             f'Gray lines mark moments to check. Click the chart to play from that point.</p>'
             f'<div class="legend">{legend}</div>{"".join(g)}</div>')
 
@@ -498,6 +501,10 @@ TEMPLATE = """<!DOCTYPE html>
 numbers show what each method did beyond making the music louder. Loudness, the whole-video true peak and samples
 over full scale cover the whole video, as YouTube sees it. Everything else covers the music only, up to the closing
 applause.</p>
+<p class="intro">The measures are <b>agnostic to the processing method</b>: they look only at the audio each method
+produced, compared with the original, never at its settings or how it works. So every method, the manual version
+included, is judged the same way, and a new method needs no changes to the measures. The &ldquo;What each method
+did&rdquo; tables under each video are the methods' own records, shown for context; no measure uses them.</p>
 <ul class="methods">{legend}</ul>
 {scorecard}
 <h3>Videos</h3>

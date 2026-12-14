@@ -1,5 +1,10 @@
 """Method-independent measurements of a processed video against its original.
 
+The measures are agnostic to the processing method: they use only the processed audio and
+the original, never a method's settings, internals or own records (details.json). Every
+method, including the manual exports, is judged the same way, and a new method needs no
+change here. Anything method-specific belongs in processing_methods/, not in this file.
+
 Every comparison first lines the two up in time and removes the overall level change
 (the boost is the point of the processing, not a side effect). What remains is what the
 processing did to the music: gain riding, lost loudness range, flattened peaks, damage

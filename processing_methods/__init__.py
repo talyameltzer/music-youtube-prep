@@ -6,13 +6,14 @@ in CLASSES below, and add an entry to methods.json.
 """
 from __future__ import annotations
 
+from processing_methods.automaster import AutoMaster
 from processing_methods.base import Method
 from processing_methods.boost_only import BoostOnly
 from processing_methods.command import Command
 from processing_methods.folder import Folder
 from processing_methods.rules import Rules
 
-CLASSES: dict[str, type[Method]] = {c.kind: c for c in (Rules, BoostOnly, Folder, Command)}
+CLASSES: dict[str, type[Method]] = {c.kind: c for c in (Rules, BoostOnly, Folder, Command, AutoMaster)}
 
 COMMON = ("label", "description", "yardstick")
 

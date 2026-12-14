@@ -112,13 +112,29 @@ To process one video with its own settings, give it its own command. For example
 | `rules` | This tool's rules (the same code as `prep_for_youtube.py`) | any setting, e.g. `"comp_ratio": 1.7` or `"target": -15` |
 | `boost_only` | Yardstick: the boost to the target and nothing else | `"target"` |
 | `folder` | Videos processed elsewhere, matched by file name, e.g. the manual Resolve exports | `"folder"` |
+| `automaster` | [AutomasterBCCM](https://github.com/ebaenamar/AutomasterBCCM) by ebaenamar (Eduardo), run from a local clone (see below) | `"repo"`, `"editor"` or `"model"`, `"limiter"`, `"ceiling"` |
 | `command` | Any external program that processes a list of videos | `"command"`, with `{python}`, `{inputs}` and `{output}` placeholders |
 
 Every entry can also have `"label"`, `"description"` and `"yardstick": true` (shown for reference, never ranked "best"). Two entries can use the same class with different options, for example two rules variants with different ratios.
 
 Processed videos go to `evaluation/<method>_output/`, and are reused next time; add `--rerun <method>` to make them again. Each output folder also gets `details.json` (what the method did for each video, shown on the evaluation page) and `run_info.json`.
 
-Included are `manual` (your Resolve exports), `rules` (this tool) and `boost_only`. `boost_only` is a yardstick: it shows what the other methods change beyond the boost.
+Included are `manual` (your Resolve exports), `rules` (this tool), `boost_only` and `automaster`. `boost_only` is a yardstick: it shows what the other methods change beyond the boost. A method whose setup is missing (no folder, no clone) is skipped with a warning, unless you name it in `--methods`.
+
+**AutoMaster** isn't part of this project: its code stays in its own repository, and runs in that repository's own Python environment (it needs Python 3.11+ and PyTorch). To set it up, next to this project's folder:
+
+```bash
+git clone https://github.com/ebaenamar/AutomasterBCCM ../ebaenamar/AutomasterBCCM
+cd ../ebaenamar/AutomasterBCCM
+python3.12 -m venv .venv
+.venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+    numpy scipy soundfile pyloudnorm torch torchaudio dasp-pytorch auraloss
+.venv/bin/pip install --no-deps -e .
+```
+
+It writes a WAV, which is put back into the original video (picture copied untouched, audio encoded to AAC like the other methods). Its learned settings (target loudness, EQ, compressor) are recorded in the output's `run_info.json`.
+
+**The measures are agnostic to the processing method.** They look only at the audio a method produced, compared with the original, never at its settings or how it works. Every method, the manual version included, is judged the same way, and adding a method needs no change to the measures. The per-video "What each method did" tables come from the methods' own `details.json`; they're shown for context, and no measure uses them.
 
 **Every method is measured against the original.** First the two are lined up in time and the overall boost is taken out, so the numbers show what the processing did beyond making the music louder. Loudness, the whole-video true peak and samples over full scale cover the whole video, as YouTube sees it; everything else covers the music only, up to the closing applause. "Best" compares each video's distance from the goal, on the videos all ranked methods share.
 
