@@ -101,11 +101,24 @@ To process one video with its own settings, give it its own command. For example
 .venv/bin/python evaluate.py examples/before -o evaluation --methods manual,rules --rerun rules
 ```
 
-**Methods** are defined in `methods.json`. Each is one of two kinds:
-- **command:** a program that processes the videos, for example `prep_for_youtube.py`. Its output goes to `evaluation/<method>_output/` and is reused next time. Add `--rerun <method>` to make it again.
-- **folder:** videos processed elsewhere, matched to the originals by file name. The manual Resolve exports come in this way.
+**Methods** are defined in `methods.json`. Each entry names a method class from `processing_methods/` and its options:
 
-Included are `manual` (your Resolve exports), `rules` (this tool) and `boost_only`. `boost_only` is a yardstick: the same boost with nothing else. It shows what the other methods change beyond the boost, and it is never ranked as "best".
+```json
+"rules": {"class": "rules", "label": "Rules", "description": "...", "comp_ratio": 1.7}
+```
+
+| Class | What it does | Options |
+|---|---|---|
+| `rules` | This tool's rules (the same code as `prep_for_youtube.py`) | any setting, e.g. `"comp_ratio": 1.7` or `"target": -15` |
+| `boost_only` | Yardstick: the boost to the target and nothing else | `"target"` |
+| `folder` | Videos processed elsewhere, matched by file name, e.g. the manual Resolve exports | `"folder"` |
+| `command` | Any external program that processes a list of videos | `"command"`, with `{python}`, `{inputs}` and `{output}` placeholders |
+
+Every entry can also have `"label"`, `"description"` and `"yardstick": true` (shown for reference, never ranked "best"). Two entries can use the same class with different options, for example two rules variants with different ratios.
+
+Processed videos go to `evaluation/<method>_output/`, and are reused next time; add `--rerun <method>` to make them again. Each output folder also gets `details.json` (what the method did for each video, shown on the evaluation page) and `run_info.json`.
+
+Included are `manual` (your Resolve exports), `rules` (this tool) and `boost_only`. `boost_only` is a yardstick: it shows what the other methods change beyond the boost.
 
 **Every method is measured against the original.** First the two are lined up in time and the overall boost is taken out, so the numbers show what the processing did beyond making the music louder. Loudness, the whole-video true peak and samples over full scale cover the whole video, as YouTube sees it; everything else covers the music only, up to the closing applause. "Best" compares each video's distance from the goal, on the videos all ranked methods share.
 
@@ -123,3 +136,20 @@ Included are `manual` (your Resolve exports), `rules` (this tool) and `boost_onl
 - a **gain-over-time chart** for all methods; click it to play from that point
 
 It also writes `metrics.csv` (one row per video and method), `moments.csv`, `evaluation.json` (to rebuild the page with `evaluation_page.py evaluation`) and `run_info.json`.
+
+## Code layout
+
+| File | What it is |
+|---|---|
+| `prep_for_youtube.py` | The command for preparing videos (runs the `rules` method) |
+| `processing_methods/` | One file per method, all subclasses of `Method` in `base.py` |
+| `processing_methods/base.py` | `Method`: `process(src, dst)` returns what was done for that video; the shared steps (skip finished videos, `details.json`, `run_info.json`) and helpers to write the video with new audio |
+| `processing_methods/rules.py` | The rule-based method, its reports and `report.csv` |
+| `processing_methods/checkpoints.py` | Moments worth a listen, for `report.html` |
+| `audio.py` | Shared measurements: loudness, true peak, level envelope, closing applause |
+| `make_report.py` | Builds `report.html` |
+| `evaluate.py`, `eval_metrics.py`, `evaluation_page.py` | The evaluation: running methods, the measures, and `evaluation.html` |
+| `run_info.py` | Code and software versions recorded by every run |
+
+**To add a method:** create a file in `processing_methods/` with a subclass of `Method` that sets `kind` and implements `process(src, dst)`, returning a dict of what it did for that video. Register it in `CLASSES` in `processing_methods/__init__.py`, then add an entry to `methods.json`. If the method produces only audio, `replace_audio()` in `base.py` puts it back into the original video untouched.
+

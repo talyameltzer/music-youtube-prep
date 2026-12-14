@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Compare processing methods on a set of videos, always against the original.
 
-Methods are defined in methods.json: either a command that processes the videos (run here,
-its output kept in OUT/<method>_output and reused next time), or a folder of videos that
-were processed elsewhere (e.g. the manual Resolve exports), matched by file name.
+Methods are defined in methods.json; each names a class from processing_methods/ (rules,
+boost_only, folder, command) and its options. Processed videos are kept in
+OUT/<method>_output and reused next time; folder methods (e.g. the manual Resolve exports)
+are matched to the originals by file name.
 
 Usage:
   python evaluate.py ORIGINALS_DIR [-o evaluation] [--methods manual,rules,boost_only]
@@ -21,9 +22,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import platform
-import shlex
-import subprocess
 import sys
 import time
 from datetime import datetime
@@ -33,7 +31,9 @@ import numpy as np
 
 import eval_metrics as em
 import evaluation_page
-from prep_for_youtube import collect
+import run_info as runinfo
+from audio import collect
+from processing_methods import Method, from_config
 
 HERE = Path(__file__).resolve().parent
 COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#d55e00", "#56b4e9"]   # Okabe-Ito, colorblind-safe
@@ -42,7 +42,8 @@ MANUAL_COLOR = "#5c5c5c"
 
 # ---------------------------------------------------------------- methods
 
-def load_methods(config: Path, wanted: list[str] | None) -> list[dict]:
+def load_methods(config: Path, wanted: list[str] | None) -> list[tuple[Method, dict]]:
+    """Build the methods from methods.json. Each comes with a dict for the page (label, color...)."""
     cfg = json.loads(config.read_text(encoding="utf-8"))
     names = wanted or list(cfg)
     unknown = [n for n in names if n not in cfg]
@@ -50,40 +51,32 @@ def load_methods(config: Path, wanted: list[str] | None) -> list[dict]:
         sys.exit(f"Unknown method(s): {', '.join(unknown)}. Defined in {config}: {', '.join(cfg)}")
     methods, i = [], 0
     for n in names:
-        m = dict(cfg[n], name=n)
+        try:
+            obj = from_config(n, cfg[n])
+        except (TypeError, ValueError) as e:
+            sys.exit(f"Method '{n}' in {config}: {e}")
+        info = obj.info()
         if n == "manual":
-            m["color"] = MANUAL_COLOR
+            info["color"] = MANUAL_COLOR
         else:
-            m["color"] = COLORS[i % len(COLORS)]
+            info["color"] = COLORS[i % len(COLORS)]
             i += 1
-        methods.append(m)
+        methods.append((obj, info))
     return methods
 
 
-def prepare(method: dict, originals: list[Path], out_dir: Path, rerun: bool) -> dict[str, Path]:
+def prepare(method: Method, info: dict, originals: list[Path], out_dir: Path, rerun: bool) -> dict[str, Path]:
     """Make sure the method's processed videos exist. Returns {file name: processed path}."""
-    if method["kind"] == "folder":
-        folder = Path(method["folder"])
-        folder = folder if folder.is_absolute() else HERE / folder
-        method["output"] = str(folder)
-        return {f.name: folder / f.name for f in originals if (folder / f.name).exists()}
-
-    target = out_dir / f"{method['name']}_output"
-    method["output"] = str(target)
-    missing = [f for f in originals if not (target / f.name).exists()]
-    if missing or rerun:
-        todo = originals if rerun else missing
-        cmd = []
-        for part in method["command"]:
-            if part == "{inputs}":
-                cmd += [str(f.resolve()) for f in todo]
-            else:
-                cmd.append(part.replace("{python}", sys.executable).replace("{output}", str(target.resolve())))
-        print(f"\n--- {method['label']}: processing {len(todo)} video(s)", flush=True)
-        subprocess.run(cmd, cwd=HERE, check=True)
+    target = method.output_dir(out_dir)
+    info["output"] = str(target)
+    todo = originals if rerun else [f for f in originals if not (target / f.name).exists()]
+    if method.kind == "folder":
+        print(f"\n--- {method.label}: using {target}", flush=True)
+    elif todo:
+        print(f"\n--- {method.label}: processing {len(todo)} video(s)", flush=True)
     else:
-        print(f"\n--- {method['label']}: reusing {target}", flush=True)
-    return {f.name: target / f.name for f in originals if (target / f.name).exists()}
+        print(f"\n--- {method.label}: reusing {target}", flush=True)
+    return method.run(originals, target, rerun=rerun)
 
 
 # ---------------------------------------------------------------- moments
@@ -186,9 +179,11 @@ def main():
     if dupes:
         sys.exit("These file names appear more than once in the inputs, and outputs are matched by name: "
                  + ", ".join(dupes) + ". Evaluate those folders separately, or rename the files.")
-    methods = load_methods(Path(a.config), a.methods.split(",") if a.methods else None)
+    loaded = load_methods(Path(a.config), a.methods.split(",") if a.methods else None)
     rerun = set(filter(None, a.rerun.split(",")))
-    versions = {m["name"]: prepare(m, originals, out_dir, m["name"] in rerun) for m in methods}
+    versions = {obj.name: prepare(obj, info, originals, out_dir, obj.name in rerun) for obj, info in loaded}
+    details = {obj.name: obj.load_details(Path(info["output"])) for obj, info in loaded}
+    methods = [info for _, info in loaded]
     labels = {m["name"]: m["label"] for m in methods}
 
     videos, rows, moment_rows = [], [], []
@@ -219,6 +214,7 @@ def main():
             "versions": {n: str(versions[n][f.name].resolve()) for n in comps},
             "reference": em.reference_metrics(ref),
             "metrics": {n: c.metrics for n, c in comps.items()},
+            "details": {n: details[n].get(f.name) for n in comps if details[n].get(f.name)},
             "curves": {n: downsample(c.gain_curve) for n, c in comps.items()},
             "moments": moments,
         })
@@ -251,33 +247,19 @@ def em_clock(t: float) -> str:
     return f"{m}:{s:02d}"
 
 
-def _out(cmd: list[str]) -> str:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 def run_info(a, methods, originals, started, seconds) -> dict:
-    git = ["git", "-C", str(HERE)]
-    commit = _out(git + ["rev-parse", "HEAD"])
     return {
         "tool": "evaluate.py",
-        "command": shlex.join([sys.executable, sys.argv[0]] + sys.argv[1:]),   # replay from working_dir
+        "command": runinfo.command_line(),          # replay from working_dir
         "working_dir": str(Path.cwd()),
         "inputs": [str(Path(i).resolve()) for i in a.inputs],
         "videos": [f.name for f in originals],
-        "methods": {m["name"]: {k: m[k] for k in ("label", "kind", "description", "output") if k in m}
+        "methods": {m["name"]: {k: m[k] for k in ("label", "class", "description", "output") if k in m}
                     for m in methods},
         "started": started.isoformat(timespec="seconds"),
         "duration_s": round(seconds, 1),
-        "code": {"git_commit": commit or None,
-                 "git_branch": _out(git + ["branch", "--show-current"]) or None,
-                 "uncommitted_changes": bool(_out(git + ["status", "--porcelain"]))
-                 if commit else None},
-        "versions": {"python": platform.python_version(), "numpy": np.__version__,
-                     "ffmpeg": (_out(["ffmpeg", "-version"]).split("\n")[0]) or None,
-                     "os": f"{platform.system()} {platform.release()} ({platform.machine()})"},
+        "code": runinfo.code_version(),
+        "versions": runinfo.software_versions(),
     }
 
 

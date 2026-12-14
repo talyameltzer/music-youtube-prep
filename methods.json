@@ -1,33 +1,19 @@
 {
   "manual": {
+    "class": "folder",
     "label": "Manual",
     "description": "Processed by hand in DaVinci Resolve (only for older videos).",
-    "kind": "folder",
     "folder": "examples/after"
   },
   "rules": {
+    "class": "rules",
     "label": "Rules",
-    "description": "prep_for_youtube.py: the Resolve routine as rules (boost to -14, gentle compression, applause handling).",
-    "kind": "command",
-    "command": [
-      "{python}",
-      "prep_for_youtube.py",
-      "{inputs}",
-      "-o",
-      "{output}"
-    ]
+    "description": "prep_for_youtube.py: the Resolve routine as rules (boost to -14, gentle compression, applause handling)."
   },
   "boost_only": {
+    "class": "boost_only",
     "label": "Boost only",
     "description": "Yardstick: the same boost to -14 LUFS with nothing else (no compression, no applause handling). Peaks may go over the limit.",
-    "kind": "command",
-    "command": [
-      "{python}",
-      "boost_only.py",
-      "{inputs}",
-      "-o",
-      "{output}"
-    ],
     "yardstick": true
   }
 }
