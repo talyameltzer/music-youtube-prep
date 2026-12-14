@@ -155,17 +155,10 @@ It also writes `metrics.csv` (one row per video and method), `moments.csv`, `eva
 
 ## Code layout
 
-| File | What it is |
-|---|---|
-| `prep_for_youtube.py` | The command for preparing videos (runs the `rules` method) |
-| `processing_methods/` | One file per method, all subclasses of `Method` in `base.py` |
-| `processing_methods/base.py` | `Method`: `process(src, dst)` returns what was done for that video; the shared steps (skip finished videos, `details.json`, `run_info.json`) and helpers to write the video with new audio |
-| `processing_methods/rules.py` | The rule-based method, its reports and `report.csv` |
-| `processing_methods/checkpoints.py` | Moments worth a listen, for `report.html` |
-| `audio.py` | Shared measurements: loudness, true peak, level envelope, closing applause |
-| `make_report.py` | Builds `report.html` |
-| `evaluate.py`, `eval_metrics.py`, `evaluation_page.py` | The evaluation: running methods, the measures, and `evaluation.html` |
-| `run_info.py` | Code and software versions recorded by every run |
+- `prep_for_youtube.py`: the command for preparing videos. It runs the `rules` method.
+- `processing_methods/`: one file per method, each a subclass of `Method` in `base.py`.
+- `evaluate.py`, with `eval_metrics.py` and `evaluation_page.py`: the evaluation.
+- The other top-level files are shared helpers: measurements (`audio.py`), the report page (`make_report.py`) and run details (`run_info.py`).
 
 **To add a method:** create a file in `processing_methods/` with a subclass of `Method` that sets `kind` and implements `process(src, dst)`, returning a dict of what it did for that video. Register it in `CLASSES` in `processing_methods/__init__.py`, then add an entry to `methods.json`. If the method produces only audio, `replace_audio()` in `base.py` puts it back into the original video untouched.
 
