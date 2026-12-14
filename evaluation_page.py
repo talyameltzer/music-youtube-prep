@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from eval_metrics import BANDS
-from make_report import clock, esc, href, plain, signed
+from make_report import clock, esc, href, plain, signed, with_clock
 
 FLOOR, TARGET, CEILING = -17.0, -14.0, 1.0
 
@@ -266,6 +266,39 @@ def tip(label, text):
             f'<span class="tip-text" role="tooltip">{esc(text)}</span></span>')
 
 
+DETAIL_LABELS = {"boost_dB": "boost", "compressor": "compressor", "applause": "closing applause",
+                 "fade": "fade-out", "notes": "notes"}
+DETAIL_SKIP = {"comp_threshold", "comp_ratio"}          # already in "compressor"
+
+
+def _detail_value(k, v):
+    if k == "boost_dB" and isinstance(v, (int, float)):
+        return f"{signed(v)} dB"
+    if isinstance(v, list):
+        return "; ".join(str(x) for x in v) or "none"
+    if isinstance(v, float):
+        return f"{v:g}"
+    return str(v)
+
+
+def what_was_done(video, methods):
+    """What each method did for this video (its own record), one row per method."""
+    rows = []
+    for m in methods:
+        d = (video.get("details") or {}).get(m["name"])
+        if not d:
+            continue
+        parts = [f'<span class="k">{esc(DETAIL_LABELS.get(k, k.replace("_", " ")))}</span> '
+                 f'{esc(with_clock(_detail_value(k, v)))}'
+                 for k, v in d.items() if k not in DETAIL_SKIP and v not in (None, "", [])]
+        rows.append(f'<tr><th><span class="sw" style="background:{m["color"]}"></span>{esc(m["label"])}</th>'
+                    f'<td>{" &middot; ".join(parts)}</td></tr>')
+    if not rows:
+        return ""
+    return (f'<table class="vt done"><thead><tr><th colspan="2">What each method did</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table>')
+
+
 def numbers(video, methods):
     ms = [m for m in methods if m["name"] in video["metrics"]]
     head = "<th>Original</th>" + "".join(
@@ -287,7 +320,7 @@ def numbers(video, methods):
         tone.append(f'<tr><th><span class="sw" style="background:{m["color"]}"></span>{esc(m["label"])}</th>'
                     + "".join(f'<td>{signed(mt.get("tone_" + b, 0))}</td>'
                               for b in ("bass", "low_mids", "mids", "presence", "air")) + "</tr>")
-    return (f'<details class="nums"><summary>All numbers for this video</summary>'
+    return (f'<details class="nums"><summary>All numbers for this video</summary>{what_was_done(video, methods)}'
             f'<table class="vt"><thead><tr><th></th>{head}</tr></thead><tbody>{"".join(out)}</tbody></table>'
             f'<table class="vt"><thead><tr><th>{tip("Tone change, dB", TONE_TIP)}</th>'
             + "".join(f'<th>{tip(name, f"{lo:g}–{hi:g} Hz")}</th>' for name, lo, hi in BANDS)
@@ -409,7 +442,8 @@ svg.chart text{font-size:12px;fill:var(--ink2)}svg.chart .yl{text-anchor:end}svg
 details.nums{margin-top:18px}details.nums summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--ink2)}
 table.vt{border-collapse:collapse;font-size:13px;margin-top:10px;font-variant-numeric:tabular-nums}
 table.vt th,table.vt td{padding:4px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-table.vt th:first-child{text-align:left}table.vt small{color:var(--ink2);font-weight:400}
+table.vt th:first-child{text-align:left}
+table.done td{text-align:left;white-space:normal;max-width:900px}table.done .k{color:var(--ink2)}table.vt small{color:var(--ink2);font-weight:400}
 .tip{position:relative;cursor:help;border-bottom:1px dotted var(--ink2)}
 .tip-text{display:none;position:absolute;left:0;top:calc(100% + 6px);z-index:10;width:300px;white-space:normal;
 text-align:left;font-weight:400;font-size:13px;line-height:1.4;color:var(--card);background:var(--ink);

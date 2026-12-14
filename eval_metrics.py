@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from prep_for_youtube import envelope_db, find_end_applause, measure
+from audio import envelope_db, find_end_applause, measure
 
 SR = 48000
 FRAME_S = 0.1                       # ffmpeg ebur128 reports momentary/short-term loudness every 0.1 s
