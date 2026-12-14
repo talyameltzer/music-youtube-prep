@@ -15,5 +15,11 @@
     "label": "Boost only",
     "description": "Yardstick: the same boost to -14 LUFS with nothing else (no compression, no applause handling). Peaks may go over the limit.",
     "yardstick": true
+  },
+  "automaster": {
+    "class": "automaster",
+    "label": "AutoMaster",
+    "description": "AutomasterBCCM by ebaenamar (Eduardo): a preset learned from 5 before/after pairs (gain to -17.5 LUFS, 6-band EQ, compressor ratio ~5.9 at -20.6 dB, limiter at -1 dBTP). Runs from a local clone in its own environment.",
+    "repo": "../ebaenamar/AutomasterBCCM"
   }
 }

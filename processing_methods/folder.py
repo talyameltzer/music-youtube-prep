@@ -20,6 +20,9 @@ class Folder(Method):
         p = Path(folder).expanduser()
         self.folder = p if p.is_absolute() else HERE / p
 
+    def available(self) -> str | None:
+        return None if self.folder.is_dir() else f"no folder {self.folder}"
+
     def settings(self) -> dict:
         return {"folder": str(self.folder)}
 

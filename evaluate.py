@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Compare processing methods on a set of videos, always against the original.
 
+The measures (eval_metrics.py) are agnostic to the processing method: each processed
+video is judged only by its audio compared with the original, so any method, manual
+exports included, is measured the same way.
+
 Methods are defined in methods.json; each names a class from processing_methods/ (rules,
 boost_only, folder, command) and its options. Processed videos are kept in
 OUT/<method>_output and reused next time; folder methods (e.g. the manual Resolve exports)
@@ -55,6 +59,12 @@ def load_methods(config: Path, wanted: list[str] | None) -> list[tuple[Method, d
             obj = from_config(n, cfg[n])
         except (TypeError, ValueError) as e:
             sys.exit(f"Method '{n}' in {config}: {e}")
+        problem = obj.available()
+        if problem:
+            if wanted:                       # asked for by name: stop
+                sys.exit(f"Method '{n}' can't run: {problem}")
+            print(f"Skipping method '{n}': {problem}", flush=True)
+            continue
         info = obj.info()
         if n == "manual":
             info["color"] = MANUAL_COLOR

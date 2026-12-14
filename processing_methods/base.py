@@ -37,6 +37,10 @@ class Method(ABC):
         Returns what was done for this video (JSON-friendly): settings chosen, decisions, notes.
         """
 
+    def available(self) -> str | None:
+        """None if the method can run here; otherwise what's missing (e.g. an external tool)."""
+        return None
+
     def settings(self) -> dict:
         """The method's settings, recorded in run_info.json."""
         return {}
@@ -132,7 +136,7 @@ def replace_audio(src: Path, audio: Path, dst: Path, audio_bitrate: str = "320k"
     dst.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-i", str(audio),
                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-                    "-c:a", "aac", "-b:a", audio_bitrate, "-ar", "48000", "-shortest",
+                    "-c:a", "aac", "-b:a", audio_bitrate, "-ar", "48000",
                     "-movflags", "+faststart", str(dst)], check=True)
 
 
