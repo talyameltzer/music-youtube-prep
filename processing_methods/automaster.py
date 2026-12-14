@@ -16,6 +16,7 @@ ceiling (-1.0 dBTP), audio_bitrate ("320k").
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -28,8 +29,9 @@ LINE = re.compile(r"^(in |out): *(-?[\d.]+|-?inf|nan) LUFS +(-?[\d.]+|-?inf|nan)
 
 
 def _path(p: str) -> Path:
-    p = Path(p).expanduser()
-    return p if p.is_absolute() else (HERE / p).resolve()
+    """Absolute path; relative ones are from this project's folder. Symlinks are kept as they
+    are: a virtualenv's bin/python is a symlink, and following it would leave the virtualenv."""
+    return Path(os.path.abspath(HERE / Path(p).expanduser()))
 
 
 class AutoMaster(Method):
