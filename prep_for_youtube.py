@@ -21,9 +21,13 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import platform
 import re
+import shlex
 import subprocess
 import sys
+import time
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -33,6 +37,7 @@ import numpy as np
 from checkpoints import Checkpoint, find_checkpoints
 import make_report
 
+METHOD = "rules"       # name of this processing method (used in run_info.json and reports)
 SR_ENV = 8000          # sample rate used for the envelope analysis
 BLOCK_S = 0.05         # envelope block length (seconds)
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv"}
@@ -326,6 +331,7 @@ def main():
     st = Settings(target=a.target, ceiling=a.ceiling, compress=a.compress,
                   comp_threshold=a.threshold, comp_ratio=a.ratio, fade=a.fade, video=a.video)
     out_dir = Path(a.out)
+    started, t0 = datetime.now().astimezone(), time.time()
     results = []
     for f in collect(a.inputs):
         print(f"\n=== {f.name}", flush=True)
@@ -347,7 +353,52 @@ def main():
 
     if results:
         out_dir.mkdir(parents=True, exist_ok=True)
+        info = write_run_info(out_dir, a, st, results, started, time.time() - t0)
         write_reports(results, st, out_dir)
+        print(f"Run info:    {info}")
+
+
+def _cmd_output(cmd: list[str]) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def write_run_info(out_dir: Path, args, st: Settings, results: list[Result],
+                   started: datetime, seconds: float) -> Path:
+    """run_info.json: what was run, how, on what, and with which code - to know or reproduce a run."""
+    here = Path(__file__).resolve().parent
+    git = ["git", "-C", str(here)]
+    commit = _cmd_output(git + ["rev-parse", "HEAD"])
+    changed = _cmd_output(git + ["status", "--porcelain"])
+    ffmpeg = _cmd_output(["ffmpeg", "-version"]).split("\n")[0]
+    info = {
+        "method": METHOD,
+        "command": shlex.join([sys.executable, sys.argv[0]] + sys.argv[1:]),   # replay from working_dir
+        "working_dir": str(Path.cwd()),
+        "inputs": [str(Path(i).resolve()) for i in args.inputs],
+        "output_dir": str(out_dir.resolve()),
+        "dry_run": args.dry_run,
+        "started": started.isoformat(timespec="seconds"),
+        "duration_s": round(seconds, 1),
+        "videos": [r.file for r in results],
+        "settings": {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(st).items()},
+        "code": {
+            "git_commit": commit or None,
+            "git_branch": _cmd_output(git + ["branch", "--show-current"]) or None,
+            "uncommitted_changes": bool(changed) if commit else None,
+        },
+        "versions": {
+            "python": platform.python_version(),
+            "numpy": np.__version__,
+            "ffmpeg": ffmpeg or None,
+            "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
+        },
+    }
+    path = out_dir / "run_info.json"
+    path.write_text(json.dumps(info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
 
 
 def grid_table(r: Result, st: Settings) -> str:

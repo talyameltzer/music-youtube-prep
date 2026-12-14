@@ -1,6 +1,6 @@
 # Videos and generated output (large; keep out of git)
 examples/
-test_output/
+*_output/
 processed/
 *.mp4
 *.mov
@@ -14,3 +14,4 @@ __pycache__/
 
 # macOS
 .DS_Store
+evaluation/
