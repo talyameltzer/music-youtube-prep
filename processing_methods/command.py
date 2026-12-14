@@ -41,8 +41,13 @@ class Command(Method):
         todo = originals if rerun else [f for f in originals if not (out_dir / f.name).exists()]
         if todo:
             started, t0 = datetime.now().astimezone(), time.time()
+            info = out_dir / "run_info.json"
+            before = info.stat().st_mtime_ns if info.exists() else None
             self._call(todo, out_dir)
-            if not (out_dir / "run_info.json").exists():
+            # Keep the program's own run_info.json if it wrote one in this run;
+            # otherwise record this run (replacing any left from an earlier run).
+            after = info.stat().st_mtime_ns if info.exists() else None
+            if after is None or after == before:
                 self.write_run_info(out_dir, todo, started, time.time() - t0)
         return {f.name: out_dir / f.name for f in originals if (out_dir / f.name).exists()}
 

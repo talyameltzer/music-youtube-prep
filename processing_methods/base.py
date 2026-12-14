@@ -63,9 +63,9 @@ class Method(ABC):
             done = {}
             for f in todo:
                 done[f.name] = _jsonable(self.process(f, out_dir / f.name))
-            details.update(done)
-            (out_dir / "details.json").write_text(json.dumps(details, indent=2, ensure_ascii=False) + "\n",
-                                                  encoding="utf-8")
+                # Saved after every video, so a later failure doesn't lose what's already done.
+                details[f.name] = done[f.name]
+                self.save_details(out_dir, details)
             self.write_run_info(out_dir, todo, started, time.time() - t0)
             self.finish(out_dir, done)
         return {f.name: out_dir / f.name for f in originals if (out_dir / f.name).exists()}
@@ -78,6 +78,12 @@ class Method(ABC):
             except ValueError:
                 pass
         return {}
+
+    def save_details(self, out_dir: Path, details: dict) -> None:
+        path = out_dir / "details.json"
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(details, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(path)                       # never leaves a half-written file
 
     def info(self) -> dict:
         return {"name": self.name, "label": self.label, "class": self.kind,
