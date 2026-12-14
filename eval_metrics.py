@@ -22,6 +22,7 @@ FRAME_S = 0.1                       # ffmpeg ebur128 reports momentary/short-ter
 SDR_WIN_S = 0.5                     # window for the distortion ratio
 CREST_WIN_S = 0.4                   # window for peak flattening (same as momentary loudness)
 TONE_WIN_S = 5.0                    # window for tone-balance moments
+TONE_NFFT = 8000                    # divides 5 s at 48 kHz exactly (30 frames), so window times are exact
 BANDS = [("bass", 20, 150), ("low mids", 150, 500), ("mids", 500, 2000),
          ("presence", 2000, 6000), ("air", 6000, 16000)]
 
@@ -53,12 +54,16 @@ def loudness_series(path: Path) -> dict:
 # ---------------------------------------------------------------- alignment
 
 def _xcorr_lag(a: np.ndarray, b: np.ndarray, max_lag: int) -> int:
-    """Lag L (|L| <= max_lag) maximising sum a[n] * b[n + L]."""
+    """Lag L (|L| <= max_lag) maximising sum a[n] * b[n + L].
+
+    Positive lags can't exceed len(b) - 1 and negative ones len(a) - 1 (beyond that the
+    signals don't overlap), which also keeps the indexing inside the FFT buffer."""
     n = len(a) + len(b)
     nfft = 1 << (n - 1).bit_length()
     c = np.fft.irfft(np.conj(np.fft.rfft(a, nfft)) * np.fft.rfft(b, nfft), nfft)
-    lags = np.concatenate([np.arange(0, max_lag + 1), np.arange(-max_lag, 0)])
-    vals = np.concatenate([c[:max_lag + 1], c[nfft - max_lag:]])
+    pos, neg = min(max_lag, len(b) - 1), min(max_lag, len(a) - 1)
+    lags = np.concatenate([np.arange(0, pos + 1), np.arange(-neg, 0)])
+    vals = np.concatenate([c[:pos + 1], c[nfft - neg:] if neg > 0 else c[:0]])
     return int(lags[np.argmax(vals)])
 
 
@@ -180,7 +185,7 @@ def compare(ref: Reference, proc_path: Path, manual: "Comparison | None" = None)
     m.update({
         "boost_fitted": round(boost, 2),
         "gain_riding": round(float(np.std(gc)), 2) if len(gc) else None,
-        "max_reduction": round(float(-np.percentile(gc, 5)), 2) if len(gc) else None,
+        "max_reduction": round(float(-np.min(gc)), 2) if len(gc) else None,     # curve is 3 s-smoothed
     })
 
     # Distortion ratio (scale-invariant SDR) in short windows: what is left after the best
@@ -216,26 +221,30 @@ def compare(ref: Reference, proc_path: Path, manual: "Comparison | None" = None)
     # Tone balance: per band, the spectrum change within each 5 s window *at equal level*
     # (so turning loud, bright passages down doesn't read as an EQ change), then the median
     # over the piece.
-    nfft = 8192
-    bo = _band_powers(o.mean(axis=1), nfft)
+    nfft = TONE_NFFT
+    mono_o = o.mean(axis=1)
+    bo = _band_powers(mono_o, nfft)
     bp = _band_powers(p.mean(axis=1), nfft)
-    tw = int(TONE_WIN_S * SR) // nfft                    # spectrum frames per tone window
+    tw = int(TONE_WIN_S * SR) // nfft                    # spectrum frames per tone window (exactly 5 s)
     k = len(bo) // tw
-    bo_w = bo[:k * tw].reshape(k, tw, -1).sum(axis=1)
-    bp_w = bp[:k * tw].reshape(k, tw, -1).sum(axis=1)
+    nb = len(BANDS)
+    bo_w = bo[:k * tw].reshape(k, tw, nb).sum(axis=1)
+    bp_w = bp[:k * tw].reshape(k, tw, nb).sum(axis=1)
     tone_dev = (10 * np.log10(bp_w / bo_w)
                 - 10 * np.log10(bp_w.sum(axis=1, keepdims=True) / bo_w.sum(axis=1, keepdims=True)))
-    quiet = 10 * np.log10(bo_w.sum(axis=1) / (tw * nfft) + 1e-20) < ref.music["I"] - 20
-    tone_dev[quiet] = np.nan
+    # Skip quiet windows, judged by the original's RMS level in the time domain.
+    win = _frames(mono_o[:k * tw * nfft].astype(np.float64), tw * nfft)
+    rms_db = 10 * np.log10((win ** 2).mean(axis=1) + 1e-20) if k else np.zeros(0)
+    tone_dev[rms_db < ref.music["I"] - 20] = np.nan
     band_db = np.nanmedian(tone_dev, axis=0) if np.isfinite(tone_dev).any() else np.zeros(len(BANDS))
     for (name, _, _), v in zip(BANDS, band_db):
         m[f"tone_{name.replace(' ', '_')}"] = round(float(v), 2)
     m["tone_max"] = round(float(np.max(np.abs(band_db))), 2)
 
     # Over full scale: decoded samples at or past 0 dBFS (anywhere in the video).
-    clipped = np.flatnonzero((np.abs(proc) >= 0.999).any(axis=1))
-    m["clipped_samples"] = int(len(clipped))
-    clip_times = (clipped - offset) / SR
+    over = np.abs(proc) >= 1.0
+    m["clipped_samples"] = int(over.sum())                       # channel samples
+    clip_times = (np.flatnonzero(over.any(axis=1)) - offset) / SR  # instants, for moments
 
     cmp = Comparison(m, curve, sdr, crest_change, tone_dev, clip_times)
 

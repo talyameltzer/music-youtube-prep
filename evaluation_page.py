@@ -36,7 +36,7 @@ ROWS = [
         dict(key="gain_riding", label="Gain riding", unit="dB", better="low", fmt=plain,
              note="how much the level was pushed up and down over time, beyond the boost"),
         dict(key="max_reduction", label="Deepest turn-down", unit="dB", better="low", fmt=plain,
-             note="how far the most compressed moments were turned down below the full boost"),
+             note="how far the most compressed moment was turned down below the full boost"),
         dict(key="delta_PLR", label="Peak-to-loudness change", unit="dB", better="zero", fmt=signed,
              note="how much the peaks were flattened relative to the average level"),
     ]),
@@ -76,8 +76,12 @@ def _vals(videos, method, key):
     return out
 
 
-def _score(better, med):
-    return {"high": -med, "low": med, "zero": abs(med), "target": abs(med - TARGET)}[better]
+def _score(better, values):
+    """Lower is better. Deviations are scored per video before the median, so opposite errors
+    (-5 and +5) can't cancel out."""
+    v = np.asarray(values, dtype=float)
+    per_video = {"high": -v, "low": v, "zero": np.abs(v), "target": np.abs(v - TARGET)}[better]
+    return float(np.median(per_video))
 
 
 def strip(row, method, color, vals, lo, hi):
@@ -128,8 +132,11 @@ def scorecard(data):
             best = set()
             yard = {m["name"] for m in methods if m.get("yardstick")}
             ranked = {n: md for n, md in meds.items() if n not in yard}
-            if row["better"] and len(ranked) > 1:
-                scores = {n: _score(row["better"], md) for n, md in ranked.items()}
+            # Rank only on the videos every ranked method has, so a method with fewer (or easier)
+            # videos can't win by its selection.
+            common = set.intersection(*({i for i, _, _ in per[n]} for n in ranked)) if ranked else set()
+            if row["better"] and len(ranked) > 1 and common:
+                scores = {n: _score(row["better"], [v for i, _, v in per[n] if i in common]) for n in ranked}
                 top = min(scores.values())
                 best = {n for n, s in scores.items() if s - top <= 0.05}
                 if len(best) == len(ranked):
@@ -154,7 +161,8 @@ def scorecard(data):
                              f'{strip(row, m["name"], m["color"], vs, lo, hi)}</div></td>')
             body.append(f'<tr><th class="metric">{row["label"]}<small>{row["note"]}</small></th>{"".join(cells)}</tr>')
     return (f'<div class="card"><table class="score"><thead><tr><th class="corner">Median over videos '
-            f'&middot; dots are videos (click one)</th>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>')
+            f'&middot; dots are videos (click one). "Best" compares each video\'s distance from the goal, '
+            f'on the videos all methods share</th>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>')
 
 
 def gain_chart(i, video, methods):
@@ -234,12 +242,13 @@ def moments_panel(i, video, methods):
 
 
 def player(i, video, methods, base):
-    btns = [f'<button data-src="{href(Path(video["original"]), base)}" data-method="original" class="on">'
+    btns = [f'<button data-src="{href(Path(video["original"]), base)}" data-method="original" data-off="0" class="on">'
             f'<span class="sw" style="background:#fff;border:1px solid var(--axis)"></span>Original</button>']
     for m in methods:
         p = video["versions"].get(m["name"])
         if p:
-            btns.append(f'<button data-src="{href(Path(p), base)}" data-method="{esc(m["name"])}">'
+            off = (video["metrics"].get(m["name"], {}).get("offset_ms") or 0) / 1000
+            btns.append(f'<button data-src="{href(Path(p), base)}" data-method="{esc(m["name"])}" data-off="{off:.4f}">'
                         f'<span class="sw" style="background:{m["color"]}"></span>{esc(m["label"])}</button>')
     return (f'<div class="player" id="p{i}"><video controls preload="metadata" '
             f'src="{href(Path(video["original"]), base)}#t=0.5"></video>'
@@ -411,14 +420,17 @@ table.vt thead .tip-text{width:220px}
 """
 
 JS = """
+// Times are converted through the original's timeline: a version that starts later or earlier
+// (offset, seconds) still plays the same musical moment when switching or jumping.
+function offOf(p){const b=p.querySelector('.ab button.on');return b?parseFloat(b.dataset.off||0):0;}
 function switchTo(p, method, after){
   const v=p.querySelector('video'), b=p.querySelector('.ab button[data-method="'+method+'"]');
-  if(!b){after&&after(v);return;}
-  const t=v.currentTime, playing=!v.paused;
-  if(b.classList.contains('on')){after?after(v):0;return;}
+  if(!b){after&&after(v,offOf(p));return;}
+  const tOrig=v.currentTime-offOf(p), playing=!v.paused, newOff=parseFloat(b.dataset.off||0);
+  if(b.classList.contains('on')){if(after)after(v,newOff);return;}
   p.querySelectorAll('.ab button').forEach(x=>x.classList.toggle('on',x===b));
   v.src=b.dataset.src;
-  v.addEventListener('loadedmetadata',()=>{if(after)after(v);else{v.currentTime=t;if(playing)v.play();}},{once:true});
+  v.addEventListener('loadedmetadata',()=>{if(after)after(v,newOff);else{v.currentTime=Math.max(0,tOrig+newOff);if(playing)v.play();}},{once:true});
 }
 function playAt(v,t){const go=()=>{v.currentTime=Math.max(0,t);v.play();};
   if(v.readyState>=1)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.load();}}
@@ -426,14 +438,14 @@ document.querySelectorAll('.player').forEach(p=>p.querySelectorAll('.ab button')
   b.addEventListener('click',()=>switchTo(p,b.dataset.method))));
 document.querySelectorAll('.jump').forEach(b=>b.addEventListener('click',()=>{
   const p=document.getElementById('p'+b.dataset.player);
-  switchTo(p,b.dataset.method,v=>playAt(v,parseFloat(b.dataset.t)-2));
+  switchTo(p,b.dataset.method,(v,off)=>playAt(v,parseFloat(b.dataset.t)-2+off));
   p.scrollIntoView({behavior:'smooth',block:'nearest'});
 }));
 document.querySelectorAll('svg.chart').forEach(c=>c.addEventListener('click',e=>{
   const r=c.getBoundingClientRect(), l=parseFloat(c.dataset.l), rr=parseFloat(c.dataset.r);
   const f=((e.clientX-r.left)/r.width-l)/(rr-l); if(f<0||f>1)return;
-  const v=document.getElementById('p'+c.dataset.player).querySelector('video');
-  playAt(v,f*parseFloat(c.dataset.dur));
+  const p=document.getElementById('p'+c.dataset.player);
+  playAt(p.querySelector('video'),f*parseFloat(c.dataset.dur)+offOf(p));
 }));
 document.querySelectorAll('video').forEach(v=>v.addEventListener('play',()=>
   document.querySelectorAll('video').forEach(o=>{if(o!==v)o.pause();})));
@@ -449,8 +461,9 @@ TEMPLATE = """<!DOCTYPE html>
 <p class="sub">{n} videos &middot; {m} methods &middot; made {when}</p>
 {run}
 <p class="intro">Every method is measured against the <b>original</b>. The overall boost is taken out first, so the
-numbers show what each method did beyond making the music louder. Measurements cover the music only, up to the
-closing applause, except the whole-video true peak and samples over full scale.</p>
+numbers show what each method did beyond making the music louder. Loudness, the whole-video true peak and samples
+over full scale cover the whole video, as YouTube sees it. Everything else covers the music only, up to the closing
+applause.</p>
 <ul class="methods">{legend}</ul>
 {scorecard}
 <h3>Videos</h3>

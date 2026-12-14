@@ -181,6 +181,11 @@ def main():
     out_dir = Path(a.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     originals = collect(a.inputs)
+    names = [f.name for f in originals]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        sys.exit("These file names appear more than once in the inputs, and outputs are matched by name: "
+                 + ", ".join(dupes) + ". Evaluate those folders separately, or rename the files.")
     methods = load_methods(Path(a.config), a.methods.split(",") if a.methods else None)
     rerun = set(filter(None, a.rerun.split(",")))
     versions = {m["name"]: prepare(m, originals, out_dir, m["name"] in rerun) for m in methods}
@@ -258,7 +263,7 @@ def run_info(a, methods, originals, started, seconds) -> dict:
     commit = _out(git + ["rev-parse", "HEAD"])
     return {
         "tool": "evaluate.py",
-        "command": shlex.join([Path(sys.executable).name, Path(sys.argv[0]).name] + sys.argv[1:]),
+        "command": shlex.join([sys.executable, sys.argv[0]] + sys.argv[1:]),   # replay from working_dir
         "working_dir": str(Path.cwd()),
         "inputs": [str(Path(i).resolve()) for i in a.inputs],
         "videos": [f.name for f in originals],

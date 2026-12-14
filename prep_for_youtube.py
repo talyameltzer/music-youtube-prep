@@ -375,7 +375,7 @@ def write_run_info(out_dir: Path, args, st: Settings, results: list[Result],
     ffmpeg = _cmd_output(["ffmpeg", "-version"]).split("\n")[0]
     info = {
         "method": METHOD,
-        "command": shlex.join([Path(sys.executable).name, Path(sys.argv[0]).name] + sys.argv[1:]),
+        "command": shlex.join([sys.executable, sys.argv[0]] + sys.argv[1:]),   # replay from working_dir
         "working_dir": str(Path.cwd()),
         "inputs": [str(Path(i).resolve()) for i in args.inputs],
         "output_dir": str(out_dir.resolve()),

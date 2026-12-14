@@ -107,7 +107,7 @@ To process one video with its own settings, give it its own command. For example
 
 Included are `manual` (your Resolve exports), `rules` (this tool) and `boost_only`. `boost_only` is a yardstick: the same boost with nothing else. It shows what the other methods change beyond the boost, and it is never ranked as "best".
 
-**Every method is measured against the original.** First the two are lined up in time and the overall boost is taken out, so the numbers show what the processing did beyond making the music louder. The music is measured up to the closing applause.
+**Every method is measured against the original.** First the two are lined up in time and the overall boost is taken out, so the numbers show what the processing did beyond making the music louder. Loudness, the whole-video true peak and samples over full scale cover the whole video, as YouTube sees it; everything else covers the music only, up to the closing applause. "Best" compares each video's distance from the goal, on the videos all ranked methods share.
 
 | Question | Measures |
 |---|---|
