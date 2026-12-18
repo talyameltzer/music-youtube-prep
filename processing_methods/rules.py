@@ -110,11 +110,21 @@ def limiter_activity(src: Path, without: str, with_limiter: str, min_db: float =
     Compares the audio with and without the limiter, peak against peak, in 10 ms blocks.
     Blocks less than 0.5 s apart count as one moment."""
     def peaks(af):
-        p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-map", "0:a:0", "-af", af,
-                            "-ar", "48000", "-ac", "2", "-f", "f32le", "-"], capture_output=True, check=True)
-        x = np.abs(np.frombuffer(p.stdout, dtype=np.float32).reshape(-1, 2)).max(axis=1)
-        n = len(x) // 480
-        return x[:n * 480].reshape(n, 480).max(axis=1)
+        """Peak per 10 ms block (both channels), read a minute at a time so that long
+        performances don't need the whole audio in memory."""
+        cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-map", "0:a:0", "-af", af,
+               "-ar", "48000", "-ac", "2", "-f", "f32le", "-"]
+        blk = 480 * 2                                  # 10 ms of stereo samples
+        chunk = blk * 4 * 6000                         # one minute, in bytes
+        out = []
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE) as p:
+            while data := p.stdout.read(chunk):
+                x = np.frombuffer(data, dtype=np.float32)
+                n = len(x) // blk
+                out.append(np.abs(x[:n * blk]).reshape(n, blk).max(axis=1))
+        if p.returncode:
+            raise subprocess.CalledProcessError(p.returncode, cmd)
+        return np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
     a, b = peaks(without), peaks(with_limiter)
     n = min(len(a), len(b))
     a, b = a[:n], b[:n]
@@ -215,9 +225,6 @@ def process_video(src: Path, dst: Path, st: Settings, dry_run: bool = False) -> 
         chain.append(limiter(limit, st))
     af = ",".join(chain)
 
-    # Moments worth a sanity check by ear.
-    res.checkpoints = find_checkpoints(src, af, whole["I"], boost, music_end, st.ceiling, use_comp)
-
     # 6. Export (or just measure).
     if dry_run:
         target = src
@@ -235,6 +242,9 @@ def process_video(src: Path, dst: Path, st: Settings, dry_run: bool = False) -> 
             export(src, dst, af, audio_bitrate=st.audio_bitrate, video=st.video)
             final = measure(target)
         final_music = measure(target, end=music_end)
+
+    # Moments worth a sanity check by ear, for the chain actually delivered (after any retry).
+    res.checkpoints = find_checkpoints(src, af, whole["I"], boost, music_end, st.ceiling, use_comp)
 
     if st.limiter:
         moments = limiter_activity(src, without_limiter, af)
