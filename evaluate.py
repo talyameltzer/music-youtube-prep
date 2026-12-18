@@ -6,13 +6,16 @@ video is judged only by its audio compared with the original, so any method, man
 exports included, is measured the same way.
 
 Methods are defined in methods.json; each names a class from processing_methods/ (rules,
-boost_only, folder, command) and its options. Processed videos are kept in
-OUT/<method>_output and reused next time; folder methods (e.g. the manual Resolve exports)
-are matched to the originals by file name.
+boost_only, folder, command, automaster) and its options. Processed videos are kept in
+<method>_output folders (inside OUT, or in the --outputs folder) and reused next time;
+folder methods (e.g. the manual Resolve exports) are matched to the originals by file name.
 
 Usage:
-  python evaluate.py ORIGINALS_DIR [-o evaluation] [--methods manual,rules,boost_only]
-                     [--rerun rules] [--config methods.json]
+  python evaluate.py ORIGINALS_DIR [-o evaluation] [--outputs DIR]
+                     [--methods manual,rules,boost_only] [--rerun rules] [--config methods.json]
+
+  e.g. keep one concert's processed versions next to its originals, results separately:
+  python evaluate.py concert/original -o concert/evaluation --outputs concert
 
 Writes, in the output folder:
   evaluation.html   scorecard, per-video players, gain curves and moments to check
@@ -175,6 +178,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("inputs", nargs="+", help="original videos, or folders of them")
     ap.add_argument("-o", "--out", default="evaluation", help="output folder (default: evaluation)")
+    ap.add_argument("--outputs", help="folder for the methods' <method>_output folders "
+                                      "(default: the output folder)")
     ap.add_argument("--methods", help="comma-separated method names (default: all in the config)")
     ap.add_argument("--rerun", default="", help="comma-separated methods to process again even if done")
     ap.add_argument("--config", default=str(HERE / "methods.json"))
@@ -183,6 +188,7 @@ def main():
     started, t0 = datetime.now().astimezone(), time.time()
     out_dir = Path(a.out)
     out_dir.mkdir(parents=True, exist_ok=True)
+    outputs_dir = Path(a.outputs) if a.outputs else out_dir
     originals = collect(a.inputs)
     names = [f.name for f in originals]
     dupes = sorted({n for n in names if names.count(n) > 1})
@@ -191,7 +197,7 @@ def main():
                  + ", ".join(dupes) + ". Evaluate those folders separately, or rename the files.")
     loaded = load_methods(Path(a.config), a.methods.split(",") if a.methods else None)
     rerun = set(filter(None, a.rerun.split(",")))
-    versions = {obj.name: prepare(obj, info, originals, out_dir, obj.name in rerun) for obj, info in loaded}
+    versions = {obj.name: prepare(obj, info, originals, outputs_dir, obj.name in rerun) for obj, info in loaded}
     details = {obj.name: obj.load_details(Path(info["output"])) for obj, info in loaded}
     methods = [info for _, info in loaded]
     labels = {m["name"]: m["label"] for m in methods}
