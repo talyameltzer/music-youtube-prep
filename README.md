@@ -99,6 +99,7 @@ To process one video with its own settings, give it its own command. For example
 ```
 .venv/bin/python evaluate.py examples/before -o evaluation
 .venv/bin/python evaluate.py examples/before -o evaluation --methods manual,rules --rerun rules
+.venv/bin/python evaluate.py concert/original -o concert/evaluation --outputs concert
 ```
 
 **Methods** are defined in `methods.json`. Each entry names a method class from `processing_methods/` and its options:
@@ -117,7 +118,7 @@ To process one video with its own settings, give it its own command. For example
 
 Every entry can also have `"label"`, `"description"` and `"yardstick": true` (shown for reference, never ranked "best"). Two entries can use the same class with different options, for example two rules variants with different ratios.
 
-Processed videos go to `evaluation/<method>_output/`, and are reused next time; add `--rerun <method>` to make them again. Each output folder also gets `details.json` (what the method did for each video, shown on the evaluation page) and `run_info.json`.
+Processed videos go to `evaluation/<method>_output/`, or to `<folder>/<method>_output/` with `--outputs <folder>`, and are reused next time; add `--rerun <method>` to make them again. The last example above keeps one concert's processed versions next to its originals (e.g. `concert/rules_output/`, which `prep_for_youtube.py -o concert/rules_output` can also make), with the results in `concert/evaluation/`. Each output folder also gets `details.json` (what the method did for each video, shown on the evaluation page) and `run_info.json`.
 
 Included are `manual` (your Resolve exports), `rules` (this tool), `boost_only` and `automaster`. `boost_only` is a yardstick: it shows what the other methods change beyond the boost. A method whose setup is missing (no folder, no clone) is skipped with a warning, unless you name it in `--methods`.
 
