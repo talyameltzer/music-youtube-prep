@@ -8,20 +8,25 @@
      than 6.5 dB.
   4. Closing applause: turn it down if its claps would peak over the ceiling, and fade
      it out if it is loud compared with the music. Quiet applause is left alone.
+     Optional (--limiter): a true-peak limiter last, 0.5 dB under the ceiling, which turns
+     down only the milliseconds around peaks the compressor leaves over it.
   5. Write an MP4 (video copied untouched); the reports (report.html, CSV files) cover
      the before/after numbers, the compression grid and moments worth a listen.
 """
 from __future__ import annotations
 
 import csv
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+import numpy as np
+
 import make_report
 from audio import duration_of, envelope_db, find_end_applause, measure
 from processing_methods.base import Method, export
-from processing_methods.checkpoints import find_checkpoints
+from processing_methods.checkpoints import Checkpoint, find_checkpoints
 
 
 # ---------------------------------------------------------------- settings and results
@@ -42,6 +47,13 @@ class Settings:
     fade: float | None = None      # None = decide from the applause; 0 = none; >0 = seconds
     fade_if_louder: float = -6.2   # fade the applause when it is louder than (music loudness + this)
     fade_offset: float = 0.5       # start the fade this long after the applause begins
+    # True-peak limiter, last in the chain: turns down only the few milliseconds around a peak
+    # that would go over the ceiling, so the compressor doesn't have to be stronger.
+    limiter: bool = False
+    limiter_margin: float = 0.5    # dB below the ceiling: room for the peaks AAC encoding adds
+    limiter_attack: float = 5.0    # ms (look-ahead)
+    limiter_release: float = 50.0  # ms
+    limiter_oversample: int = 4    # run at 4x the sample rate, to catch peaks between samples
     video: str = "copy"            # copy | h264
     audio_bitrate: str = "320k"
     # Compression grid shown in the report (threshold dB x ratio): the music's true peak
@@ -65,6 +77,7 @@ class Result:
     comp_ratio: float | None = None
     applause: str = ""
     fade: str = ""
+    limiter: str = "off"        # its limit, and where and how much it turned peaks down
     after_I: float = 0.0
     after_TP_music: float = 0.0
     after_TP_all: float = 0.0
@@ -78,6 +91,56 @@ def compressor(threshold: float, ratio: float, st: Settings) -> str:
     return (f"acompressor=threshold={threshold}dB:ratio={ratio}"
             f":attack={st.comp_attack}:release={st.comp_release}"
             f":detection=peak:knee=1:link=maximum")
+
+
+def limiter(limit_db: float, st: Settings) -> str:
+    """ffmpeg true-peak limiter at limit_db (dBTP). alimiter can't limit above 0 dBFS, so the
+    signal is scaled down 6 dB going in and back up coming out (lossless: the chain is float)."""
+    pre = 6.0
+    sr = 48000 * st.limiter_oversample
+    return (f"aresample={sr},alimiter=level_in={10 ** (-pre / 20):.6f}"
+            f":limit={10 ** ((limit_db - pre) / 20):.6f}:level_out={10 ** (pre / 20):.6f}"
+            f":attack={st.limiter_attack}:release={st.limiter_release}:level=0:latency=1,aresample=48000")
+
+
+def limiter_activity(src: Path, without: str, with_limiter: str, min_db: float = 0.3,
+                     bridge_s: float = 0.5) -> list[tuple[float, float, float]]:
+    """Where the limiter turned the sound down: [(start s, most dB, total s turned down)].
+
+    Compares the audio with and without the limiter, peak against peak, in 10 ms blocks.
+    Blocks less than 0.5 s apart count as one moment."""
+    def peaks(af):
+        """Peak per 10 ms block (both channels), read a minute at a time so that long
+        performances don't need the whole audio in memory."""
+        cmd = ["ffmpeg", "-v", "error", "-i", str(src), "-map", "0:a:0", "-af", af,
+               "-ar", "48000", "-ac", "2", "-f", "f32le", "-"]
+        blk = 480 * 2                                  # 10 ms of stereo samples
+        chunk = blk * 4 * 6000                         # one minute, in bytes
+        out = []
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE) as p:
+            while data := p.stdout.read(chunk):
+                x = np.frombuffer(data, dtype=np.float32)
+                n = len(x) // blk
+                out.append(np.abs(x[:n * blk]).reshape(n, blk).max(axis=1))
+        if p.returncode:
+            raise subprocess.CalledProcessError(p.returncode, cmd)
+        return np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
+    a, b = peaks(without), peaks(with_limiter)
+    n = min(len(a), len(b))
+    a, b = a[:n], b[:n]
+    down = np.where(a > 1e-4, 20 * np.log10(np.maximum(a, 1e-9) / np.maximum(b, 1e-9)), 0.0)
+    idx = np.where(down > min_db)[0]
+    moments, bridge = [], int(bridge_s / 0.01)
+    start = prev = None
+    for i in list(idx) + [None]:
+        if i is not None and prev is not None and i - prev <= bridge:
+            prev = i
+            continue
+        if start is not None:
+            blocks = idx[(idx >= start) & (idx <= prev)]
+            moments.append((start * 0.01, float(down[blocks].max()), len(blocks) * 0.01))
+        start = prev = i
+    return moments
 
 
 def process_video(src: Path, dst: Path, st: Settings, dry_run: bool = False) -> Result:
@@ -155,12 +218,14 @@ def process_video(src: Path, dst: Path, st: Settings, dry_run: bool = False) -> 
     else:
         res.fade = f"no fade ({why})"
 
+    # 5. True-peak limiter, last, so it also catches what the steps above leave over the ceiling.
+    without_limiter = ",".join(chain)
+    limit = st.ceiling - st.limiter_margin
+    if st.limiter:
+        chain.append(limiter(limit, st))
     af = ",".join(chain)
 
-    # Moments worth a sanity check by ear.
-    res.checkpoints = find_checkpoints(src, af, whole["I"], boost, music_end, st.ceiling, use_comp)
-
-    # 5. Export (or just measure).
+    # 6. Export (or just measure).
     if dry_run:
         target = src
         final = measure(src, af)
@@ -169,7 +234,31 @@ def process_video(src: Path, dst: Path, st: Settings, dry_run: bool = False) -> 
         target = dst
         export(src, dst, af, audio_bitrate=st.audio_bitrate, video=st.video)
         final = measure(target)
+        if st.limiter and final["TP"] > st.ceiling:
+            # AAC added more than the margin: once more, with the limit lowered by the excess.
+            limit = round(limit - (final["TP"] - st.ceiling) - 0.1, 2)
+            chain[-1] = limiter(limit, st)
+            af = ",".join(chain)
+            export(src, dst, af, audio_bitrate=st.audio_bitrate, video=st.video)
+            final = measure(target)
         final_music = measure(target, end=music_end)
+
+    # Moments worth a sanity check by ear, for the chain actually delivered (after any retry).
+    res.checkpoints = find_checkpoints(src, af, whole["I"], boost, music_end, st.ceiling, use_comp)
+
+    if st.limiter:
+        moments = limiter_activity(src, without_limiter, af)
+        if moments:
+            most = max(m[1] for m in moments)
+            res.limiter = (f"limit {limit:+.1f} dBTP: {len(moments)} moment{'s' if len(moments) > 1 else ''},"
+                           f" at most {-most:.1f} dB, {sum(m[2] for m in moments):.2f}s in all")
+            for t0, db, secs in sorted(moments, key=lambda m: -m[1])[:5]:
+                if db >= 0.5:
+                    res.checkpoints.append(Checkpoint(t0, "limiter", f"peak turned down {db:.1f} dB"
+                                                      f" for {secs * 1000:.0f} ms - any audible distortion?"))
+            res.checkpoints.sort(key=lambda c: c.time)
+        else:
+            res.limiter = f"limit {limit:+.1f} dBTP: nothing turned down by 0.3 dB or more"
     res.after_I, res.after_TP_all = final["I"], final["TP"]
     res.after_TP_music = final_music["TP"]
 
@@ -272,6 +361,7 @@ class Rules(Method):
                 "comp_ratio": r.comp_ratio,
                 "applause": r.applause,
                 "fade": r.fade,
+                "limiter": r.limiter,
                 "notes": r.notes}
 
     def finish(self, out_dir: Path, done: dict[str, dict]) -> None:
@@ -287,6 +377,8 @@ def print_result(r: Result, st: Settings) -> None:
     print(grid_table(r, st))
     print(f"  compressor: {r.compressor}")
     print(f"  ending:   applause {r.applause};  {r.fade}")
+    if r.limiter != "off":
+        print(f"  limiter:  {r.limiter}")
     print(f"  after:    {r.after_I:6.1f} LUFS   peak: music {r.after_TP_music:+5.1f}, whole {r.after_TP_all:+5.1f}")
     for n in r.notes:
         print(f"  !! {n}")

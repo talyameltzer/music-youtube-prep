@@ -10,6 +10,8 @@ Automates the DaVinci Resolve / Fairlight routine:
      than 6.5 dB.
   4. Closing applause: turn it down if its claps would peak over the ceiling, and fade
      it out if it is loud compared with the music. Quiet applause is left alone.
+  With --limiter: a true-peak limiter last, 0.5 dB under the ceiling, turns down only
+     the milliseconds around peaks still over it (listed in the report as moments to check).
   5. Write an MP4 (video copied untouched) and report the before/after numbers
      (report.html to browse, plus CSV files).
 
@@ -37,13 +39,16 @@ def main():
                     help="compressor ratio (default: 1.5, or 1.7 when the boost is over 6.5 dB)")
     ap.add_argument("--fade", type=float, default=None,
                     help="fade-out length in seconds (0 = none; default: decide from the applause)")
+    ap.add_argument("--limiter", action="store_true",
+                    help="add a true-peak limiter after the compressor, so no peak goes over the ceiling")
     ap.add_argument("--video", choices=["copy", "h264"], default="copy",
                     help="copy the video untouched (default, no quality loss) or re-encode to H.264")
     ap.add_argument("--dry-run", action="store_true", help="analyze and write the reports only; no videos")
     a = ap.parse_args()
 
     st = Settings(target=a.target, ceiling=a.ceiling, compress=a.compress,
-                  comp_threshold=a.threshold, comp_ratio=a.ratio, fade=a.fade, video=a.video)
+                  comp_threshold=a.threshold, comp_ratio=a.ratio, fade=a.fade, limiter=a.limiter,
+                  video=a.video)
     out_dir = Path(a.out)
     method = Rules(settings=st, dry_run=a.dry_run)
     method.run(collect(a.inputs), out_dir, rerun=True)
