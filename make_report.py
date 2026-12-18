@@ -213,6 +213,9 @@ def processing(v):
              ("Compressor", comp),
              ("Closing applause", esc(applause) if applause != "&mdash;" else applause),
              ("Fade-out", esc(fade) if fade != "&mdash;" else fade)]
+    lim = v.get("limiter") or ""
+    if lim and lim != "off":
+        items.append(("Limiter", esc(with_clock(lim).replace("-", "−"))))
     return '<dl class="proc">' + "".join(f"<dt>{k}</dt><dd>{d}</dd>" for k, d in items) + "</dl>"
 
 

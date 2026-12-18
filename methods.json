@@ -21,5 +21,11 @@
     "label": "AutoMaster",
     "description": "AutomasterBCCM by ebaenamar (Eduardo): a preset learned from 5 before/after pairs (gain to -17.5 LUFS, 6-band EQ, compressor ratio ~5.9 at -20.6 dB, limiter at -1 dBTP). Runs from a local clone in its own environment.",
     "repo": "../ebaenamar/AutomasterBCCM"
+  },
+  "rules_limiter": {
+    "class": "rules",
+    "label": "Rules + limiter",
+    "description": "The rules, plus a true-peak limiter after the compressor (0.5 dB under the +1.0 dBTP ceiling) that turns down only the milliseconds around peaks still over it.",
+    "limiter": true
   }
 }

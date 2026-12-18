@@ -74,6 +74,7 @@ For each video the tool lists times worth checking by ear. They're printed in th
 | highest peak | The 3 loudest peaks left in the music. Listen for distortion. |
 | sudden loud sound | A short, noise-like jump in level during the music, such as a bump, cough or dropped object. Notes have pitch, so they aren't flagged. |
 | dropout | The sound cuts to complete digital silence. |
+| limiter | With `--limiter`: where the limiter turned a peak down by 0.5 dB or more, by how much and for how long (the 5 largest). |
 | quietest passage | The quietest 5 seconds of music after the boost, where hiss or room noise is most audible. |
 
 Read the `!!` lines in the output. They point to things worth checking by ear, such as an ending where the fade decision was close, or peaks the tool couldn't hold under the limit.
@@ -84,11 +85,14 @@ Read the `!!` lines in the output. They point to things worth checking by ear, s
 | `--compress auto/always/never` | `auto` | Turn the compressor on only when needed, always, or never |
 | `--threshold`, `--ratio` | −11, auto | Compressor settings |
 | `--ceiling` | +1.0 | True-peak limit, in dBTP |
+| `--limiter` | off | Add a true-peak limiter after the compressor (see below) |
 | `--video h264` | `copy` | Re-encode the video to H.264 at 10 Mb/s, like Resolve's YouTube preset |
 | `--dry-run` | | Analyze and write the reports without writing any video |
 
 To process one video with its own settings, give it its own command. For example:
 `... prep_for_youtube.py "concert/#4.mp4" --fade 6 --ratio 1.7 -o out`
+
+**The limiter (`--limiter`)** is for peaks the compressor can't hold under the ceiling without turning down every loud passage, such as a few very loud moments or claps between movements. It comes last in the chain, set 0.5 dB under the ceiling (room for the peaks AAC encoding adds), and turns the sound down only for the milliseconds around such a peak. It runs at 4 times the sample rate, so it also catches peaks between samples. If the finished file still peaks over the ceiling, the video is made once more with the limit lowered by the excess. The report lists where it acted, under "Limiter" and as moments to check.
 
 **Not handled yet:** applause in the middle of a piece. If the report shows a peak "outside the music", check for it.
 
