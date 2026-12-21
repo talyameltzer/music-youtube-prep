@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
@@ -117,13 +118,37 @@ def limiter(limit_db: float, st: Settings) -> str:
 
 
 BLOCK = 0.01                       # s: the limiter analysis works in 10 ms blocks
-SR = 48000                         # every export is 48 kHz stereo
+SR = 48000                         # every export is 48 kHz
+
+
+@dataclass
+class AudioLayout:
+    channels: int
+    layout: str        # e.g. "stereo"; "" if the file doesn't say
+    offset: float      # s the (decoded) audio starts after the start of the file, e.g. after the picture
+
+
+def audio_layout(src: Path) -> AudioLayout:
+    """The source audio's channels and where it starts, so a re-assembled soundtrack keeps them."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                          "-show_entries", "stream=channels,channel_layout,start_time:format=start_time",
+                          "-of", "json", str(src)], capture_output=True, text=True, check=True).stdout
+    j = json.loads(out)
+    st, fmt = j["streams"][0], j.get("format", {})
+    def num(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return 0.0
+    return AudioLayout(int(st["channels"]), st.get("channel_layout") or "",
+                       max(0.0, num(st.get("start_time")) - num(fmt.get("start_time"))))
 
 
 def _decode(src: Path, af: str) -> subprocess.Popen:
-    """Start ffmpeg decoding src's audio through filter af, as 48 kHz stereo float on stdout."""
+    """Start ffmpeg decoding src's audio through filter af, as 48 kHz float on stdout, with the
+    source's channels (the same ones export() keeps)."""
     return subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(src), "-map", "0:a:0", "-af", af,
-                             "-ar", str(SR), "-ac", "2", "-f", "f32le", "-"], stdout=subprocess.PIPE)
+                             "-ar", str(SR), "-f", "f32le", "-"], stdout=subprocess.PIPE)
 
 
 def _check(p: subprocess.Popen) -> None:
@@ -132,19 +157,21 @@ def _check(p: subprocess.Popen) -> None:
 
 
 def turn_down(src: Path, without: str, with_limiter: str, limit_db: float) -> np.ndarray:
-    """dB the limiter turned the peak down, per 10 ms block (both channels): the audio with
+    """dB the limiter turned the peak down, per 10 ms block (all channels): the audio with
     and without the limiter, peak against peak. Only blocks peaking within 6 dB of the limit
     count (0 elsewhere): the limiter can't act below it, and in quiet blocks the resampling
     in its path (~-90 dBFS) would look like a turn-down. Read a minute at a time, so that
     long performances don't need the whole audio in memory."""
+    blk = int(SR * BLOCK) * audio_layout(src).channels     # samples in 10 ms, all channels
+
     def peaks(af):
-        blk = int(SR * BLOCK) * 2                      # 10 ms of stereo samples
         out = []
         with _decode(src, af) as p:
             while data := p.stdout.read(blk * 4 * 6000):   # one minute, in bytes
                 x = np.frombuffer(data, dtype=np.float32)
-                n = len(x) // blk
-                out.append(np.abs(x[:n * blk]).reshape(n, blk).max(axis=1))
+                if len(x) % blk:                           # the last, partial block: padded, not dropped
+                    x = np.concatenate([x, np.zeros(blk - len(x) % blk, dtype=np.float32)])
+                out.append(np.abs(x).reshape(-1, blk).max(axis=1))
         _check(p)
         return np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
     a, b = peaks(without), peaks(with_limiter)
@@ -194,19 +221,27 @@ def export_windowed(src: Path, dst: Path, without: str, with_limiter: str,
     encoder are exactly those of the export without the limiter. The two chains are decoded
     side by side and spliced a minute at a time."""
     dst.parent.mkdir(parents=True, exist_ok=True)
+    lay = audio_layout(src)
+    ch = lay.channels
     xf = max(1, round(st.limiter_crossfade * SR))
-    spans = [(round(s * SR), round(e * SR)) for s, e in windows]
-    enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-i", str(src),
-                            "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "pipe:",
-                            "-map", "0:v:0", "-map", "1:a:0", *video_codec(st.video),
+    # A window that starts at the very beginning has no fade-in: limited from the first sample.
+    spans = [(round(s * SR) if s > 0 else -xf, round(e * SR)) for s, e in windows]
+    # Raw audio has no timestamps: give it the source's channel layout, and shift it to where
+    # the source's audio starts (-itsoffset is ignored for raw input; asetpts changes only
+    # timestamps), so it sits against the picture exactly as export() would put it.
+    pcm = ["-f", "f32le", "-ar", str(SR),
+           *(["-ch_layout", lay.layout] if lay.layout else ["-ac", str(ch)]), "-i", "pipe:"]
+    shift = ["-af", f"asetpts=PTS+{lay.offset:.6f}/TB"] if lay.offset > 0 else []
+    enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-i", str(src), *pcm,
+                            "-map", "0:v:0", "-map", "1:a:0", *video_codec(st.video), *shift,
                             "-c:a", "aac", "-b:a", st.audio_bitrate, "-ar", str(SR),
                             "-movflags", "+faststart", str(dst)], stdin=subprocess.PIPE)
-    chunk = SR * 60 * 2 * 4                            # one minute of stereo float, in bytes
+    chunk = SR * 60 * ch * 4                           # one minute of float audio, in bytes
     with _decode(src, without) as dry_p, _decode(src, with_limiter) as lim_p:
         pos = 0                                        # sample frames written so far
         while data := dry_p.stdout.read(chunk):
-            dry = np.frombuffer(data, dtype=np.float32).reshape(-1, 2)
-            lim = np.frombuffer(lim_p.stdout.read(len(data)), dtype=np.float32).reshape(-1, 2)
+            dry = np.frombuffer(data, dtype=np.float32).reshape(-1, ch)
+            lim = np.frombuffer(lim_p.stdout.read(len(data)), dtype=np.float32).reshape(-1, ch)
             n = len(dry)
             t = np.arange(pos, pos + n)
             w = np.zeros(n, dtype=np.float32)          # share of the limited audio
