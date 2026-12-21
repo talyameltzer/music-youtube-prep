@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import timing
 from processing_methods.base import Method, replace_audio
 
 HERE = Path(__file__).resolve().parent.parent
@@ -82,10 +83,12 @@ class AutoMaster(Method):
                    "-o", str(wav), "--model", str(self.model_file), "--ceiling", str(self.ceiling)]
             if not self.limiter:
                 cmd.append("--no-limiter")
-            out = subprocess.run(cmd, cwd=self.repo, capture_output=True, text=True)
+            with timing.step("AutoMaster (its own analysis and processing)"):
+                out = subprocess.run(cmd, cwd=self.repo, capture_output=True, text=True)
             if out.returncode != 0:
                 raise RuntimeError(f"automaster failed on {src.name}:\n{out.stderr.strip()[-2000:]}")
-            replace_audio(src, wav, dst, audio_bitrate=self.audio_bitrate)
+            with timing.step("export"):
+                replace_audio(src, wav, dst, audio_bitrate=self.audio_bitrate)
 
         levels = {m.group(1).strip(): (float(m.group(2)), float(m.group(3)))
                   for m in map(LINE.match, out.stdout.splitlines()) if m}

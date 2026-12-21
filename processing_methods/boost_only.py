@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import timing
 from audio import measure
 from processing_methods.base import Method, export
 
@@ -24,7 +25,9 @@ class BoostOnly(Method):
         return {"target": self.target, "audio_bitrate": self.audio_bitrate}
 
     def process(self, src: Path, dst: Path) -> dict:
-        boost = round(self.target - measure(src)["I"], 1)
+        with timing.step("measure loudness"):
+            boost = round(self.target - measure(src)["I"], 1)
         print(f"{src.name}: boost {boost:+.1f} dB", flush=True)
-        export(src, dst, f"volume={boost}dB", audio_bitrate=self.audio_bitrate)
+        with timing.step("export"):
+            export(src, dst, f"volume={boost}dB", audio_bitrate=self.audio_bitrate)
         return {"boost_dB": boost}

@@ -13,6 +13,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import timing
 from processing_methods.base import Method
 
 HERE = Path(__file__).resolve().parent.parent
@@ -44,6 +45,7 @@ class Command(Method):
             info = out_dir / "run_info.json"
             before = info.stat().st_mtime_ns if info.exists() else None
             self._call(todo, out_dir)
+            timing.batch(self.name, todo, out_dir, time.time() - t0)   # one call: one total
             # Keep the program's own run_info.json if it wrote one in this run;
             # otherwise record this run (replacing any left from an earlier run).
             after = info.stat().st_mtime_ns if info.exists() else None

@@ -50,6 +50,8 @@ Each run also saves `run_info.json` in the output folder, so you can always tell
 
 The top of `report.html` shows the method, the command and the code version, with a link to the full file.
 
+`timing.csv` records how long each step took (measuring, the compression grid, finding the limiter's windows, the export, and so on), with one row per step and video and a "total" row for each video. `x_realtime` says how many times faster than playing the video the step ran. The file is added to on every run, never rewritten, so runs can be compared; the `run` column (when it started) tells them apart, and `method` is `rules` or, with `--limiter`, `rules_limiter`.
+
 ### The CSV reports
 
 `report.csv` has one row per video:
@@ -92,7 +94,7 @@ Read the `!!` lines in the output. They point to things worth checking by ear, s
 To process one video with its own settings, give it its own command. For example:
 `... prep_for_youtube.py "concert/#4.mp4" --fade 6 --ratio 1.7 -o out`
 
-**The limiter (`--limiter`)** is for peaks the compressor can't hold under the ceiling without turning down every loud passage, such as a few very loud moments or claps between movements. It comes last in the chain, set 0.5 dB under the ceiling (room for the peaks AAC encoding adds), and turns the sound down only for the milliseconds around such a peak. It runs at 4 times the sample rate, so it also catches peaks between samples. If the finished file still peaks over the ceiling, the video is made once more with the limit lowered by the excess. The report lists where it acted, under "Limiter" and as moments to check.
+**The limiter (`--limiter`)** is for peaks the compressor can't hold under the ceiling without turning down every loud passage, such as a few very loud moments or claps between movements. It comes last in the chain, set 0.5 dB under the ceiling (room for the peaks AAC encoding adds), and turns the sound down only for the milliseconds around such a peak. It runs at 4 times the sample rate, so it also catches peaks between samples. It is used only where it's needed: the audio is made both with and without it, and the version with it is taken only in short windows around the peaks it turns down (by 0.1 dB or more), from 0.05 s before to 0.2 s after, with a 10 ms crossfade at each end. Everywhere else the audio is exactly what it would be without the limiter, and a video it doesn't need to touch comes out identical to one made without `--limiter`. If the finished file still peaks over the ceiling, the video is made once more with the limit lowered by the excess. The report lists where it acted, under "Limiter" (with the windows used, or "not needed") and as moments to check.
 
 **Not handled yet:** applause in the middle of a piece. If the report shows a peak "outside the music", check for it.
 
@@ -122,7 +124,7 @@ To process one video with its own settings, give it its own command. For example
 
 Every entry can also have `"label"`, `"description"` and `"yardstick": true` (shown for reference, never ranked "best"). Two entries can use the same class with different options, for example two rules variants with different ratios.
 
-Processed videos go to `evaluation/<method>_output/`, or to `<folder>/<method>_output/` with `--outputs <folder>`, and are reused next time; add `--rerun <method>` to make them again. The last example above keeps one concert's processed versions next to its originals (e.g. `concert/rules_output/`, which `prep_for_youtube.py -o concert/rules_output` can also make), with the results in `concert/evaluation/`. Each output folder also gets `details.json` (what the method did for each video, shown on the evaluation page) and `run_info.json`.
+Processed videos go to `evaluation/<method>_output/`, or to `<folder>/<method>_output/` with `--outputs <folder>`, and are reused next time; add `--rerun <method>` to make them again. The last example above keeps one concert's processed versions next to its originals (e.g. `concert/rules_output/`, which `prep_for_youtube.py -o concert/rules_output` can also make), with the results in `concert/evaluation/`. Each output folder also gets `details.json` (what the method did for each video, shown on the evaluation page), `run_info.json` and `timing.csv` (how long each step took on each video).
 
 Included are `manual` (your Resolve exports), `rules` (this tool), `boost_only` and `automaster`. `boost_only` is a yardstick: it shows what the other methods change beyond the boost. A method whose setup is missing (no folder, no clone) is skipped with a warning, unless you name it in `--methods`.
 
@@ -156,14 +158,14 @@ It writes a WAV, which is put back into the original video (picture copied untou
 - **moments to check**, each naming the method(s) responsible: heaviest compression, least clean spot, flattened peaks, tone changes, samples over full scale, and where the methods disagree most. Clicking a method plays its version from just before the moment
 - a **gain-over-time chart** for all methods; click it to play from that point
 
-It also writes `metrics.csv` (one row per video and method), `moments.csv`, `evaluation.json` (to rebuild the page with `evaluation_page.py evaluation`) and `run_info.json`.
+It also writes `metrics.csv` (one row per video and method), `moments.csv`, `evaluation.json` (to rebuild the page with `evaluation_page.py evaluation`), `run_info.json` and `timing.csv` (how long measuring each method's version took).
 
 ## Code layout
 
 - `prep_for_youtube.py`: the command for preparing videos. It runs the `rules` method.
 - `processing_methods/`: one file per method, each a subclass of `Method` in `base.py`.
 - `evaluate.py`, with `eval_metrics.py` and `evaluation_page.py`: the evaluation.
-- The other top-level files are shared helpers: measurements (`audio.py`), the report page (`make_report.py`) and run details (`run_info.py`).
+- The other top-level files are shared helpers: measurements (`audio.py`), the report page (`make_report.py`) and run details (`run_info.py`) and step timing (`timing.py`).
 
-**To add a method:** create a file in `processing_methods/` with a subclass of `Method` that sets `kind` and implements `process(src, dst)`, returning a dict of what it did for that video. Register it in `CLASSES` in `processing_methods/__init__.py`, then add an entry to `methods.json`. If the method produces only audio, `replace_audio()` in `base.py` puts it back into the original video untouched.
+**To add a method:** create a file in `processing_methods/` with a subclass of `Method` that sets `kind` and implements `process(src, dst)`, returning a dict of what it did for that video. To have its steps in `timing.csv`, wrap them in `with timing.step("name"):`. Register it in `CLASSES` in `processing_methods/__init__.py`, then add an entry to `methods.json`. If the method produces only audio, `replace_audio()` in `base.py` puts it back into the original video untouched.
 

@@ -39,6 +39,7 @@ import numpy as np
 import eval_metrics as em
 import evaluation_page
 import run_info as runinfo
+import timing
 from audio import collect
 from processing_methods import Method, from_config
 
@@ -205,35 +206,39 @@ def main():
     videos, rows, moment_rows = [], [], []
     for f in originals:
         print(f"\n=== {f.name}", flush=True)
-        ref = em.Reference.load(f)
-        comps: dict[str, em.Comparison] = {}
-        order = sorted(methods, key=lambda m: m["name"] != "manual")       # manual first, for the agreement measures
-        for m in order:
-            p = versions[m["name"]].get(f.name)
-            if p is None:
-                continue
-            c = em.compare(ref, p, manual=comps.get("manual") if m["name"] != "manual" else None)
-            comps[m["name"]] = c
-            print(f"  {m['label']:<12} I {c.metrics['I']:6.1f}  TP {c.metrics['TP']:+5.1f}  "
-                  f"range {c.metrics['delta_LRA']:+5.1f} LU  riding {c.metrics['gain_riding']} dB  "
-                  f"distortion ratio {c.metrics['sdr_median']} dB", flush=True)
-            rows.append({"video": f.name, "method": m["name"], **c.metrics})
-        found = [x for n, c in comps.items() for x in method_moments(n, c)]
-        found += disagreement_moments(comps, labels)
-        moments = merge_moments(found)
-        for mo in moments:
-            for e in mo["entries"]:
-                moment_rows.append({"video": f.name, "time": em_clock(mo["t"]), "seconds": mo["t"],
-                                    "what": mo["kind"], "method": e["method"], "detail": e["text"]})
-        videos.append({
-            "file": f.name, "original": str(f.resolve()),
-            "versions": {n: str(versions[n][f.name].resolve()) for n in comps},
-            "reference": em.reference_metrics(ref),
-            "metrics": {n: c.metrics for n, c in comps.items()},
-            "details": {n: details[n].get(f.name) for n in comps if details[n].get(f.name)},
-            "curves": {n: downsample(c.gain_curve) for n, c in comps.items()},
-            "moments": moments,
-        })
+        with timing.video("evaluation", f, out_dir):       # evaluation/timing.csv: time per step
+            with timing.step("measure original"):
+                ref = em.Reference.load(f)
+            comps: dict[str, em.Comparison] = {}
+            order = sorted(methods, key=lambda m: m["name"] != "manual")       # manual first, for the agreement measures
+            for m in order:
+                p = versions[m["name"]].get(f.name)
+                if p is None:
+                    continue
+                with timing.step(f"measure {m['name']}"):
+                    c = em.compare(ref, p, manual=comps.get("manual") if m["name"] != "manual" else None)
+                comps[m["name"]] = c
+                print(f"  {m['label']:<12} I {c.metrics['I']:6.1f}  TP {c.metrics['TP']:+5.1f}  "
+                      f"range {c.metrics['delta_LRA']:+5.1f} LU  riding {c.metrics['gain_riding']} dB  "
+                      f"distortion ratio {c.metrics['sdr_median']} dB", flush=True)
+                rows.append({"video": f.name, "method": m["name"], **c.metrics})
+            with timing.step("moments to compare"):
+                found = [x for n, c in comps.items() for x in method_moments(n, c)]
+                found += disagreement_moments(comps, labels)
+                moments = merge_moments(found)
+            for mo in moments:
+                for e in mo["entries"]:
+                    moment_rows.append({"video": f.name, "time": em_clock(mo["t"]), "seconds": mo["t"],
+                                        "what": mo["kind"], "method": e["method"], "detail": e["text"]})
+            videos.append({
+                "file": f.name, "original": str(f.resolve()),
+                "versions": {n: str(versions[n][f.name].resolve()) for n in comps},
+                "reference": em.reference_metrics(ref),
+                "metrics": {n: c.metrics for n, c in comps.items()},
+                "details": {n: details[n].get(f.name) for n in comps if details[n].get(f.name)},
+                "curves": {n: downsample(c.gain_curve) for n, c in comps.items()},
+                "moments": moments,
+            })
         del ref, comps
 
     # metrics.csv (one row per video x method), moments.csv
