@@ -151,11 +151,18 @@ def audio_gap(src: Path) -> float:
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0",
                           "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(src)],
                          capture_output=True, text=True, check=True).stdout
-    t = np.array([[float(v) for v in line.split(",")[:2]] for line in out.split()
-                  if line.count(",") >= 1 and "N/A" not in line])
-    if len(t) < 2:
-        return 0.0
-    return float(np.abs(t[1:, 0] - (t[:-1, 0] + t[:-1, 1])).max())
+    rows = []
+    for line in out.splitlines():
+        # pts, duration; a row may go on with side data (e.g. "Skip Samples,..." for AAC
+        # priming), and a packet without a time says N/A. Such a packet is kept as a hole, so
+        # that no gap is measured across it.
+        try:
+            pts, dur = (float(v) for v in line.split(",")[:2])
+            rows.append((pts, dur))
+        except ValueError:
+            rows.append(None)
+    gaps = [abs(b[0] - (a[0] + a[1])) for a, b in zip(rows, rows[1:]) if a and b]
+    return max(gaps, default=0.0)
 
 
 def _decode(src: Path, af: str) -> subprocess.Popen:
