@@ -15,3 +15,6 @@ __pycache__/
 # macOS
 .DS_Store
 evaluation/
+
+# Concert videos and their outputs
+videos/

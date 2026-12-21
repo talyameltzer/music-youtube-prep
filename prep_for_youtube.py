@@ -12,6 +12,7 @@ Automates the DaVinci Resolve / Fairlight routine:
      it out if it is loud compared with the music. Quiet applause is left alone.
   With --limiter: a true-peak limiter last, 0.5 dB under the ceiling, turns down only
      the milliseconds around peaks still over it (listed in the report as moments to check).
+     It is used only in short windows around those peaks; elsewhere the audio is untouched.
   5. Write an MP4 (video copied untouched) and report the before/after numbers
      (report.html to browse, plus CSV files).
 
@@ -50,7 +51,9 @@ def main():
                   comp_threshold=a.threshold, comp_ratio=a.ratio, fade=a.fade, limiter=a.limiter,
                   video=a.video)
     out_dir = Path(a.out)
-    method = Rules(settings=st, dry_run=a.dry_run)
+    # Named as in methods.json, so run_info.json and timing.csv tell the two apart.
+    name, label = ("rules_limiter", "Rules + limiter") if a.limiter else ("rules", "Rules")
+    method = Rules(name, label, settings=st, dry_run=a.dry_run)
     method.run(collect(a.inputs), out_dir, rerun=True)
     print(f"Run info:    {out_dir / 'run_info.json'}")
 

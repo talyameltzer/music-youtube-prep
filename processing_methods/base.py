@@ -3,7 +3,8 @@
 A method turns an original video into a processed one (`process`), and says what it did
 for that video (settings, decisions, notes) so reports and the evaluation can show it.
 The base class does the rest the same way for every method: skipping videos already done,
-saving what was done (details.json) and how the run was made (run_info.json).
+saving what was done (details.json), how the run was made (run_info.json) and how long
+each step took (timing.csv; a method marks its steps with `with timing.step(name):`).
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 import run_info
+import timing
 
 
 class Method(ABC):
@@ -66,7 +68,8 @@ class Method(ABC):
             details = self.load_details(out_dir)
             done = {}
             for f in todo:
-                done[f.name] = _jsonable(self.process(f, out_dir / f.name))
+                with timing.video(self.name, f, out_dir):     # timing.csv: each step's time
+                    done[f.name] = _jsonable(self.process(f, out_dir / f.name))
                 # Saved after every video, so a later failure doesn't lose what's already done.
                 details[f.name] = done[f.name]
                 self.save_details(out_dir, details)
@@ -117,15 +120,19 @@ class Method(ABC):
 
 # ---------------------------------------------------------------- helpers for methods
 
+def video_codec(video: str = "copy") -> list[str]:
+    """ffmpeg options for the picture: copied untouched, or re-encoded to H.264."""
+    return (["-c:v", "copy"] if video == "copy" else
+            ["-c:v", "libx264", "-preset", "medium", "-b:v", "10M", "-maxrate", "12M",
+             "-bufsize", "20M", "-pix_fmt", "yuv420p"])
+
+
 def export(src: Path, dst: Path, audio_filter: str, audio_bitrate: str = "320k", video: str = "copy") -> None:
     """Write dst: the original's picture (copied untouched by default) with the audio run
     through an ffmpeg filter and encoded to AAC."""
-    vcodec = (["-c:v", "copy"] if video == "copy" else
-              ["-c:v", "libx264", "-preset", "medium", "-b:v", "10M", "-maxrate", "12M",
-               "-bufsize", "20M", "-pix_fmt", "yuv420p"])
     dst.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src),
-                    "-map", "0:v:0", "-map", "0:a:0", *vcodec,
+                    "-map", "0:v:0", "-map", "0:a:0", *video_codec(video),
                     "-af", audio_filter, "-c:a", "aac", "-b:a", audio_bitrate, "-ar", "48000",
                     "-movflags", "+faststart", str(dst)], check=True)
 
