@@ -144,6 +144,20 @@ def audio_layout(src: Path) -> AudioLayout:
                        max(0.0, num(st.get("start_time")) - num(fmt.get("start_time"))))
 
 
+def audio_gap(src: Path) -> float:
+    """The largest break in the source audio's timeline, in seconds: a gap between packets,
+    or an overlap. Raw decoded audio has no timestamps, so a break would shift everything
+    after it against the picture in a re-assembled soundtrack. Reads packet times only."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                          "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(src)],
+                         capture_output=True, text=True, check=True).stdout
+    t = np.array([[float(v) for v in line.split(",")[:2]] for line in out.split()
+                  if line.count(",") >= 1 and "N/A" not in line])
+    if len(t) < 2:
+        return 0.0
+    return float(np.abs(t[1:, 0] - (t[:-1, 0] + t[:-1, 1])).max())
+
+
 def _decode(src: Path, af: str) -> subprocess.Popen:
     """Start ffmpeg decoding src's audio through filter af, as 48 kHz float on stdout, with the
     source's channels (the same ones export() keeps)."""
@@ -243,11 +257,13 @@ def export_windowed(src: Path, dst: Path, without: str, with_limiter: str,
             dry = np.frombuffer(data, dtype=np.float32).reshape(-1, ch)
             lim = np.frombuffer(lim_p.stdout.read(len(data)), dtype=np.float32).reshape(-1, ch)
             n = len(dry)
-            t = np.arange(pos, pos + n)
             w = np.zeros(n, dtype=np.float32)          # share of the limited audio
-            for s, e in spans:
-                if e > pos and s < pos + n:
-                    w = np.maximum(w, np.clip(np.minimum(t - s, e - t) / xf, 0, 1).astype(np.float32))
+            for s, e in spans:                         # only where the window meets this chunk
+                a, b = max(s, pos), min(e, pos + n)
+                if a < b:
+                    t = np.arange(a, b)
+                    ramp = np.clip(np.minimum(t - s, e - t) / xf, 0, 1).astype(np.float32)
+                    w[a - pos:b - pos] = np.maximum(w[a - pos:b - pos], ramp)
             out = dry.copy()
             k = min(n, len(lim))                       # the limited chain may end a few samples early
             mix = w[:k] > 0
@@ -353,10 +369,14 @@ def process_video(src: Path, dst: Path, st: Settings, dry_run: bool = False) -> 
             return with_limiter, down, limiter_windows(down, st)
 
     def write(with_limiter, windows, again=""):
-        with timing.step(again + ("export, limiter in windows" if windows else "export")):
-            if windows:
+        if windows and whole_track:
+            with timing.step(again + "export, limiter throughout"):
+                export(src, dst, with_limiter, audio_bitrate=st.audio_bitrate, video=st.video)
+        elif windows:
+            with timing.step(again + "export, limiter in windows"):
                 export_windowed(src, dst, without_limiter, with_limiter, windows, st)
-            else:
+        else:
+            with timing.step(again + "export"):
                 export(src, dst, without_limiter, audio_bitrate=st.audio_bitrate, video=st.video)
 
     def measure_result(again=""):
@@ -364,6 +384,11 @@ def process_video(src: Path, dst: Path, st: Settings, dry_run: bool = False) -> 
             return measure(target)
 
     with_limiter = without_limiter
+    # Splicing works on raw audio, which has no timestamps: with a break in the source's
+    # timeline it would shift the sound after it. Then the limiter goes on the whole track,
+    # through the normal export, which keeps the timeline.
+    gap = audio_gap(src) if st.limiter else 0.0
+    whole_track = gap > 0.001
     if st.limiter:
         with_limiter, down, windows = plan(limit)
 
@@ -394,12 +419,16 @@ def process_video(src: Path, dst: Path, st: Settings, dry_run: bool = False) -> 
         res.checkpoints = find_checkpoints(src, af, whole["I"], boost, music_end, st.ceiling, use_comp)
 
     if st.limiter:
+        if windows and whole_track:
+            res.notes.append(f"the audio has a {gap:.3f}s break in its timeline: the limiter was"
+                             f" used throughout, and times after the break may be off")
         if not windows:
             res.limiter = f"limit {limit:+.1f} dBTP: not needed - no peak reached it, so it was left out"
         else:
             moments = limiter_moments(down)
-            span = f"used only in {len(windows)} window{'s' if len(windows) > 1 else ''}," \
-                   f" {sum(e - s for s, e in windows):.1f}s in all; the rest is untouched"
+            span = ("used throughout (the audio's timeline has a break)" if whole_track else
+                    f"used only in {len(windows)} window{'s' if len(windows) > 1 else ''},"
+                    f" {sum(e - s for s, e in windows):.1f}s in all; the rest is untouched")
             if moments:
                 most = max(m[1] for m in moments)
                 res.limiter = (f"limit {limit:+.1f} dBTP: {len(moments)} moment{'s' if len(moments) > 1 else ''},"
